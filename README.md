@@ -13,6 +13,7 @@ A lightweight **FastAPI document-ingestion API** for Retrieval-Augmented Generat
 - LangChain text splitting with source metadata.
 - MongoDB storage for projects and text chunks.
 - MongoDB indexes initialized when the API starts.
+- File-scoped chunk replacement when reprocessing a document.
 
 ## Requirements
 
@@ -105,11 +106,16 @@ For a secured or remote MongoDB deployment, configure authentication and network
    {
      "file_id": "FILE_ID_FROM_UPLOAD",
      "chunk_size": 512,
-     "overlap_size": 50
+     "overlap_size": 50,
+     "do_reset": true
    }
    ```
 
-The processing response reports how many chunks were inserted. The `do_reset` option can be set to `true` to delete the existing chunks for that project before inserting the newly processed chunks.
+When `do_reset` is `true`, the API replaces only the chunks belonging to the specified file inside the specified project. It does not delete chunks belonging to other files in that project. The replacement first stores the new chunks under a temporary batch marker, then removes the previous chunks for that file. If inserting the new chunks fails, the staged chunks are cleaned up and the previous chunks are retained.
+
+This is a staged replacement, not a MongoDB multi-document transaction. A process or machine crash between staging and cleanup can temporarily leave both old and new generations. A later production hardening step should use a replica-set transaction or an explicit active-generation pointer.
+
+When `do_reset` is `false`, processing appends chunks and repeated requests can create duplicates.
 
 ## Test with PowerShell
 
@@ -124,6 +130,7 @@ $body = @{
     file_id = $uploadResult.file_id
     chunk_size = 512
     overlap_size = 50
+    do_reset = $true
 } | ConvertTo-Json
 
 Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/v1/data/process/demo" -Method Post -ContentType "application/json" -Body $body
