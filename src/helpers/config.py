@@ -1,3 +1,4 @@
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -12,8 +13,8 @@ class Settings(BaseSettings):
     OPENAI_API_KEY: str
 
     FILE_ALLOWED_TYPES: list[str]
-    FILE_MAX_SIZE: int
-    FILE_DEFAULT_CHUNK_SIZE: int
+    FILE_MAX_SIZE: int = Field(gt=0)
+    FILE_DEFAULT_CHUNK_SIZE: int = Field(gt=0)
 
     MONGODB_URL: str
     MONGODB_DATABASE: str
