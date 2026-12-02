@@ -88,7 +88,8 @@ class ChunkModel(BaseDateModel):
 
         If inserting a batch fails, staged chunks are removed and the previous
         chunks are left untouched. This is not a cross-document transaction:
-        a process crash between staging and cleanup can leave both generations.
+        a process crash can leave both generations, and a failure during
+        delete_many can leave the previous generation partially deleted.
         """
         if batch_size < 1:
             raise ValueError("batch_size must be a positive integer")
@@ -135,7 +136,8 @@ class ChunkModel(BaseDateModel):
                 }
             )
         except Exception:
-            # Keep the old generation if the replacement step fails.
+            # Best-effort cleanup of staged records. delete_many is not atomic,
+            # so MongoDB may already have deleted some previous records.
             await self.collection.delete_many(staged_filter)
             raise
 
