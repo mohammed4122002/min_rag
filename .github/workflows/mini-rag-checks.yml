@@ -62,4 +62,6 @@ jobs:
         working-directory: src
         env:
           PYTHONPATH: ${{ github.workspace }}/src
+          MONGODB_URL: mongodb://127.0.0.1:27017/?directConnection=true
+          MONGODB_DATABASE: mini-rag-test
         run: python -m pytest -q tests
