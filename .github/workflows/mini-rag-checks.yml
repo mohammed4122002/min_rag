@@ -9,6 +9,7 @@ on:
       - "src/**"
       - ".github/workflows/mini-rag-checks.yml"
       - "docker/**"
+  workflow_dispatch:
 
 jobs:
   checks:
