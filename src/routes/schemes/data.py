@@ -1,9 +1,8 @@
-from typing import Optional
+from pydantic import BaseModel, Field
 
-from pydantic import BaseModel
 
 class ProcessRequest(BaseModel):
-    file_id:str
-    chunk_size:Optional[int] =100
-    overlap_size:Optional[int] =20
-    do_reset:Optional[int] =0
+    file_id: str = Field(..., min_length=1)
+    chunk_size: int = Field(default=512, gt=0)
+    overlap_size: int = Field(default=50, ge=0)
+    do_reset: bool = False
