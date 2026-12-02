@@ -1,0 +1,13 @@
+services:
+  mongodb:
+    image: mongo:7-jammy
+    ports:
+      - "127.0.0.1:27007:27017"
+    volumes:
+      - mongodata:/data/db
+    env_file:
+      - .env
+    restart: unless-stopped
+
+volumes:
+  mongodata:

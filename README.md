@@ -22,45 +22,56 @@ A lightweight **FastAPI document-ingestion API** for Retrieval-Augmented Generat
 
 Interactive API documentation is available at `http://127.0.0.1:8000/docs` when the server is running.
 
-### Upload a document
+### Test with Swagger UI
 
-```bash
-curl -X POST "http://127.0.0.1:8000/api/v1/data/upload/demo-project" \
-  -F "file=@document.pdf"
+1. Open `http://127.0.0.1:8000/docs`.
+2. Expand `POST /api/v1/data/upload/{project_id}` and click **Try it out**.
+3. Enter a project ID such as `demo`, choose a `.txt` or `.pdf` file, and click **Execute**.
+4. Copy the `file_id` from the successful response.
+5. Expand `POST /api/v1/data/process/{project_id}`, click **Try it out**, and use the same project ID.
+6. Submit the copied file ID and chunk options:
+
+   ```json
+   {
+     "file_id": "FILE_ID_FROM_UPLOAD",
+     "chunk_size": 512,
+     "overlap_size": 50
+   }
+   ```
+
+### Test with PowerShell
+
+Replace the example file path with a file on your computer. The upload response contains the `file_id` needed by the process request.
+
+```powershell
+$upload = curl.exe -s -X POST "http://127.0.0.1:8000/api/v1/data/upload/demo" -F "file=@C:\path\to\document.txt"
+$uploadResult = $upload | ConvertFrom-Json
+$uploadResult
+
+$body = @{
+    file_id = $uploadResult.file_id
+    chunk_size = 512
+    overlap_size = 50
+} | ConvertTo-Json
+
+Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/v1/data/process/demo" -Method Post -ContentType "application/json" -Body $body
 ```
 
-The successful response includes a `file_id`. Use that value to process the uploaded document:
+## Getting started on Windows
 
-```bash
-curl -X POST "http://127.0.0.1:8000/api/v1/data/process/demo-project" \
-  -H "Content-Type: application/json" \
-  -d "{\"file_id\":\"FILE_ID_FROM_UPLOAD\",\"chunk_size\":512,\"overlap_size\":50}"
-```
+Run these commands in PowerShell from the repository root:
 
-## Getting started
-
-Run these commands from the `src` directory:
-
-```bash
+```powershell
 python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r src\requirements.txt
+if (-not (Test-Path src\.env)) { Copy-Item src\.env.example src\.env }
+Set-Location src
+..\.venv\Scripts\python.exe -m uvicorn main:app --reload
 ```
 
-Activate the virtual environment, then install the dependencies and create a local environment file:
+The server listens at `http://127.0.0.1:8000`. Open `http://127.0.0.1:8000/docs` to try the endpoints. Press `Ctrl+C` in the server terminal to stop it.
 
-```bash
-# Windows PowerShell
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-Copy-Item .env.example .env
-```
-
-Set the required values in `.env`. Keep API keys private and do not commit `.env`.
-
-Start the development server from `src`:
-
-```bash
-uvicorn main:app --reload
-```
+The application loads settings from `src\.env`. Keep API keys private and do not commit `.env`.
 
 ## Configuration
 
