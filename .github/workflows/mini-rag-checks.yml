@@ -1,0 +1,63 @@
+name: Mini RAG checks
+
+on:
+  push:
+    branches: [fix/stage-1-stability]
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/**"
+      - ".github/workflows/mini-rag-checks.yml"
+      - "docker/**"
+  workflow_dispatch:
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    services:
+      mongodb:
+        image: mongo:7-jammy
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ ping: 1 }).ok'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        working-directory: src
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest pytest-asyncio
+
+      - name: Configure test environment
+        working-directory: src
+        run: |
+          cat > .env <<'EOF'
+          APP_NAME=mini-RAG-test
+          APP_VERSION=0.1
+          OPENAI_API_KEY=test-key
+          FILE_ALLOWED_TYPES=["text/plain","application/pdf"]
+          FILE_MAX_SIZE=10
+          FILE_DEFAULT_CHUNK_SIZE=65536
+          MONGODB_URL=mongodb://127.0.0.1:27017/?directConnection=true
+          MONGODB_DATABASE=mini-rag-test
+          EOF
+
+      - name: Compile Python files
+        working-directory: src
+        run: python -m compileall -q .
+
+      - name: Run MongoDB integration tests
+        working-directory: src
+        run: python -m pytest -q tests

@@ -1,0 +1,134 @@
+import os
+from uuid import uuid4
+
+import pytest
+import pytest_asyncio
+from bson import ObjectId
+from motor.motor_asyncio import AsyncIOMotorClient
+
+from models.ChunkModel import ChunkModel
+from models.db_schemes import DataChunk
+
+
+@pytest_asyncio.fixture
+async def mongo_model():
+    mongo_url = os.environ["MONGODB_URL"]
+    client = AsyncIOMotorClient(mongo_url)
+    database_name = f"mini_rag_test_{uuid4().hex}"
+    database = client[database_name]
+    model = ChunkModel(database)
+    try:
+        await model.init_collection()
+        yield model
+    finally:
+        await client.drop_database(database_name)
+        client.close()
+
+
+def make_chunks(project_id, file_id, count, prefix):
+    return [
+        DataChunk(
+            chunk_text=f"{prefix} chunk {index}",
+            chunk_metadata={"file_id": file_id},
+            chunk_order=index,
+            chunk_project_id=project_id,
+        )
+        for index in range(1, count + 1)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_insert_multiple_files_and_replace_only_selected_file(mongo_model):
+    project_id = ObjectId()
+    file_a = "a.pdf"
+    file_b = "b.pdf"
+    file_c = "c.pdf"
+
+    await mongo_model.insert_many_chunks(
+        make_chunks(project_id, file_a, 2, "old-a")
+        + make_chunks(project_id, file_b, 2, "keep-b")
+        + make_chunks(project_id, file_c, 2, "keep-c")
+    )
+
+    replaced_count = await mongo_model.replace_chunks_for_file(
+        project_id=project_id,
+        file_id=file_a,
+        chunks=make_chunks(project_id, file_a, 3, "new-a"),
+        batch_size=2,
+    )
+
+    assert replaced_count == 3
+    docs = await mongo_model.collection.find(
+        {"chunk_project_id": project_id}
+    ).to_list(length=None)
+
+    by_file = {}
+    for doc in docs:
+        by_file.setdefault(doc["chunk_metadata"]["file_id"], []).append(doc)
+
+    assert set(by_file) == {file_a, file_b, file_c}
+    assert len(by_file[file_a]) == 3
+    assert len(by_file[file_b]) == 2
+    assert len(by_file[file_c]) == 2
+    assert all(doc["chunk_text"].startswith("new-a") for doc in by_file[file_a])
+    assert all("_processing_batch_id" not in doc["chunk_metadata"] for doc in docs)
+
+
+@pytest.mark.asyncio
+async def test_empty_replacement_is_rejected_and_existing_chunks_remain(mongo_model):
+    project_id = ObjectId()
+    file_id = "keep.pdf"
+    await mongo_model.insert_many_chunks(make_chunks(project_id, file_id, 2, "old"))
+
+    with pytest.raises(ValueError, match="empty chunk list"):
+        await mongo_model.replace_chunks_for_file(
+            project_id=project_id,
+            file_id=file_id,
+            chunks=[],
+        )
+
+    count = await mongo_model.collection.count_documents(
+        {
+            "chunk_project_id": project_id,
+            "chunk_metadata.file_id": file_id,
+        }
+    )
+    assert count == 2
+
+
+@pytest.mark.asyncio
+async def test_file_scoped_delete_does_not_delete_other_files(mongo_model):
+    project_id = ObjectId()
+    await mongo_model.insert_many_chunks(
+        make_chunks(project_id, "target.pdf", 2, "target")
+        + make_chunks(project_id, "keep.pdf", 3, "keep")
+    )
+
+    deleted = await mongo_model.delete_chunks_by_file_id(project_id, "target.pdf")
+
+    assert deleted == 2
+    remaining = await mongo_model.collection.count_documents(
+        {"chunk_project_id": project_id}
+    )
+    assert remaining == 3
+
+
+@pytest.mark.asyncio
+async def test_legacy_unique_project_index_is_removed(mongo_model):
+    project_id = ObjectId()
+    await mongo_model.collection.create_index(
+        [("chunk_project_id", 1)],
+        name="chunk_project_id_index_1",
+        unique=True,
+    )
+
+    await mongo_model.init_collection()
+
+    await mongo_model.insert_many_chunks(
+        make_chunks(project_id, "first.pdf", 1, "first")
+        + make_chunks(project_id, "second.pdf", 1, "second")
+    )
+
+    assert await mongo_model.collection.count_documents(
+        {"chunk_project_id": project_id}
+    ) == 2

@@ -1,8 +1,8 @@
 # Mini RAG API — FastAPI Document Upload and Text Chunking
 
-A lightweight **FastAPI document-ingestion API** for Retrieval-Augmented Generation (RAG) workflows. Upload PDF and text files, organize them by project, and split their contents into text chunks with LangChain.
+A lightweight **FastAPI document-ingestion API** for Retrieval-Augmented Generation (RAG) workflows. Upload PDF and text files, organize them by project, extract their text, split it into chunks, and store project/chunk records in MongoDB.
 
-> **Project status:** This repository currently provides document upload and text chunking. It does not yet implement embeddings, vector storage, or semantic search.
+> **Project status:** This repository currently implements document ingestion and chunk storage. Embeddings, vector search, retrieval, and LLM answer generation are not implemented yet.
 
 ## Features
 
@@ -10,17 +10,88 @@ A lightweight **FastAPI document-ingestion API** for Retrieval-Augmented Generat
 - Project-based storage for uploaded documents.
 - PDF and plain-text document loading.
 - Configurable file validation, upload size, chunk size, and overlap.
-- LangChain text splitting for RAG document preparation.
+- LangChain text splitting with source metadata.
+- MongoDB storage for projects and text chunks.
+- MongoDB indexes initialized when the API starts.
+- File-scoped chunk replacement when reprocessing a document.
+
+## Requirements
+
+- Python 3.10+
+- Docker Desktop (for local MongoDB)
+- Dependencies from `src/requirements.txt`
+
+## Getting started on Windows
+
+Run these commands in PowerShell from the repository root.
+
+### 1. Create the Python environment
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install -r src\requirements.txt
+```
+
+### 2. Configure the environment
+
+```powershell
+if (-not (Test-Path src\.env)) {
+    Copy-Item src\.env.example src\.env
+}
+```
+
+The example configuration is for local development. The MongoDB container runs without authentication and is bound to localhost only. Do not expose this configuration to a public server.
+
+### 3. Start MongoDB
+
+```powershell
+docker compose -f docker/docker-compose.yml up -d
+```
+
+The database is exposed locally at port `27007` and its data is persisted in the `mongodata` Docker volume.
+
+### 4. Start the API
+
+```powershell
+Set-Location src
+..\.venv\Scripts\python.exe -m uvicorn main:app --reload
+```
+
+The server listens at `http://127.0.0.1:8000`. Open `http://127.0.0.1:8000/docs` to try the endpoints. Press `Ctrl+C` in the server terminal to stop it.
+
+To stop MongoDB while preserving its data:
+
+```powershell
+docker compose -f docker/docker-compose.yml stop
+```
+
+Keep API keys private and do not commit `.env`.
+
+## Configuration
+
+The application reads these settings from `src/.env`:
+
+| Setting | Description |
+| --- | --- |
+| `APP_NAME` | Application name. |
+| `APP_VERSION` | Application version. |
+| `OPENAI_API_KEY` | Reserved for the later LLM/embedding integration; currently required by settings. |
+| `FILE_ALLOWED_TYPES` | Allowed MIME types: `text/plain` and `application/pdf`. |
+| `FILE_MAX_SIZE` | Maximum upload size in megabytes. |
+| `FILE_DEFAULT_CHUNK_SIZE` | Number of bytes read per upload operation. |
+| `MONGODB_URL` | MongoDB connection URI. |
+| `MONGODB_DATABASE` | MongoDB database name. |
+
+For a secured or remote MongoDB deployment, configure authentication and network access separately; do not reuse the unauthenticated local-development URI.
 
 ## API endpoints
 
 | Method | Endpoint | Description |
 | --- | --- | --- |
 | `GET` | `/api/v1/` | Return the configured application name and version. |
-| `POST` | `/api/v1/data/upload/{project_id}` | Validate and upload a document for a project. |
-| `POST` | `/api/v1/data/process/{project_id}` | Load an uploaded document and split its text into chunks. |
-
-Interactive API documentation is available at `http://127.0.0.1:8000/docs` when the server is running.
+| `POST` | `/api/v1/data/upload/{project_id}` | Validate and upload a PDF or TXT document. |
+| `POST` | `/api/v1/data/process/{project_id}` | Load the uploaded document, split it into chunks, and store them in MongoDB. |
 
 ### Test with Swagger UI
 
@@ -35,13 +106,20 @@ Interactive API documentation is available at `http://127.0.0.1:8000/docs` when 
    {
      "file_id": "FILE_ID_FROM_UPLOAD",
      "chunk_size": 512,
-     "overlap_size": 50
+     "overlap_size": 50,
+     "do_reset": true
    }
    ```
 
-### Test with PowerShell
+When `do_reset` is `true`, the API replaces only the chunks belonging to the specified file inside the specified project. It does not intentionally delete chunks belonging to other files in that project. The replacement first stores the new chunks under a temporary batch marker, then removes the previous chunks for that file. If inserting the new chunks fails, the staged chunks are cleaned up and the previous chunks are retained.
 
-Replace the example file path with a file on your computer. The upload response contains the `file_id` needed by the process request.
+This is a staged replacement, not a MongoDB multi-document transaction. A process or machine crash between staging and cleanup can leave both old and new generations. Also, MongoDB `delete_many` is not atomic across all matching documents, so an error during the deletion step can leave the previous generation partially deleted. Concurrent reprocessing of the same file is not yet serialized. For strict production guarantees, the next design step should use a replica-set transaction or an explicit active-generation pointer, plus a per-file processing lock.
+
+When `do_reset` is `false`, processing appends chunks and repeated requests can create duplicates.
+
+## Test with PowerShell
+
+Replace the example file path with a file on your computer.
 
 ```powershell
 $upload = curl.exe -s -X POST "http://127.0.0.1:8000/api/v1/data/upload/demo" -F "file=@C:\path\to\document.txt"
@@ -52,45 +130,15 @@ $body = @{
     file_id = $uploadResult.file_id
     chunk_size = 512
     overlap_size = 50
+    do_reset = $true
 } | ConvertTo-Json
 
 Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/v1/data/process/demo" -Method Post -ContentType "application/json" -Body $body
 ```
 
-## Getting started on Windows
-
-Run these commands in PowerShell from the repository root:
-
-```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r src\requirements.txt
-if (-not (Test-Path src\.env)) { Copy-Item src\.env.example src\.env }
-Set-Location src
-..\.venv\Scripts\python.exe -m uvicorn main:app --reload
-```
-
-The server listens at `http://127.0.0.1:8000`. Open `http://127.0.0.1:8000/docs` to try the endpoints. Press `Ctrl+C` in the server terminal to stop it.
-
-The application loads settings from `src\.env`. Keep API keys private and do not commit `.env`.
-
-## Configuration
-
-The application reads these settings from `.env`:
-
-| Setting | Description |
-| --- | --- |
-| `APP_NAME` | Application name returned by the base endpoint. |
-| `APP_VERSION` | Application version returned by the base endpoint. |
-| `OPENAI_API_KEY` | Required configuration value for the application. |
-| `FILE_ALLOWED_TYPES` | Allowed uploaded MIME types, such as `text/plain` and `application/pdf`. |
-| `FILE_MAX_SIZE` | Maximum upload size in megabytes. |
-| `FILE_DEFAULT_CHUNK_SIZE` | Number of bytes read per upload operation. |
-
-See [`src/.env.example`](src/.env.example) for the local configuration template.
-
 ## Technology
 
-Python · FastAPI · LangChain · PyMuPDF
+Python · FastAPI · Motor · MongoDB · LangChain · PyMuPDF · Docker Compose
 
 ## License
 
