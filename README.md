@@ -111,9 +111,9 @@ For a secured or remote MongoDB deployment, configure authentication and network
    }
    ```
 
-When `do_reset` is `true`, the API replaces only the chunks belonging to the specified file inside the specified project. It does not delete chunks belonging to other files in that project. The replacement first stores the new chunks under a temporary batch marker, then removes the previous chunks for that file. If inserting the new chunks fails, the staged chunks are cleaned up and the previous chunks are retained.
+When `do_reset` is `true`, the API replaces only the chunks belonging to the specified file inside the specified project. It does not intentionally delete chunks belonging to other files in that project. The replacement first stores the new chunks under a temporary batch marker, then removes the previous chunks for that file. If inserting the new chunks fails, the staged chunks are cleaned up and the previous chunks are retained.
 
-This is a staged replacement, not a MongoDB multi-document transaction. A process or machine crash between staging and cleanup can temporarily leave both old and new generations. A later production hardening step should use a replica-set transaction or an explicit active-generation pointer.
+This is a staged replacement, not a MongoDB multi-document transaction. A process or machine crash between staging and cleanup can leave both old and new generations. Also, MongoDB `delete_many` is not atomic across all matching documents, so an error during the deletion step can leave the previous generation partially deleted. Concurrent reprocessing of the same file is not yet serialized. For strict production guarantees, the next design step should use a replica-set transaction or an explicit active-generation pointer, plus a per-file processing lock.
 
 When `do_reset` is `false`, processing appends chunks and repeated requests can create duplicates.
 
