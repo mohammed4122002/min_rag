@@ -60,4 +60,6 @@ jobs:
 
       - name: Run MongoDB integration tests
         working-directory: src
+        env:
+          PYTHONPATH: ${{ github.workspace }}/src
         run: python -m pytest -q tests
