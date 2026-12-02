@@ -2,7 +2,7 @@ import logging
 import os
 
 import aiofiles
-from fastapi import APIRouter, Depends, HTTPException, Path, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Path, Request, UploadFile, status
 from fastapi.responses import JSONResponse
 
 from controllers.DataController import DataController
@@ -26,10 +26,10 @@ data_router = APIRouter(
 async def upload_data(
     request: Request,
     project_id: str = Path(..., min_length=1, max_length=64, pattern="^[A-Za-z0-9]+$"),
-    file: UploadFile = None,
+    file: UploadFile = File(...),
     app_settings: Settings = Depends(get_settings),
 ):
-    if file is None or not file.filename:
+    if not file.filename:
         raise HTTPException(status_code=400, detail="A file is required")
 
     data_controller = DataController()
