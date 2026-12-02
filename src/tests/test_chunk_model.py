@@ -2,6 +2,7 @@ import os
 from uuid import uuid4
 
 import pytest
+import pytest_asyncio
 from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorClient
 
@@ -9,7 +10,7 @@ from models.ChunkModel import ChunkModel
 from models.db_schemes import DataChunk
 
 
-@pytest.fixture
+@pytest_asyncio.fixture
 async def mongo_model():
     mongo_url = os.environ["MONGODB_URL"]
     client = AsyncIOMotorClient(mongo_url)
