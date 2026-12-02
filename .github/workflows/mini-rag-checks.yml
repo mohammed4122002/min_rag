@@ -59,4 +59,4 @@ jobs:
 
       - name: Run MongoDB integration tests
         working-directory: src
-        run: pytest -q tests
+        run: python -m pytest -q tests
