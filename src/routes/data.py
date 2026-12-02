@@ -136,13 +136,18 @@ async def process_endpoint(
 
     chunk_model = ChunkModel(request.app.state.db_client)
     if process_request.do_reset:
-        await chunk_model.delete_chunks_by_project_id(project_id=project.id)
-
-    inserted_count = await chunk_model.insert_many_chunks(chunks=chunk_records)
+        inserted_count = await chunk_model.replace_chunks_for_file(
+            project_id=project.id,
+            file_id=process_request.file_id,
+            chunks=chunk_records,
+        )
+    else:
+        inserted_count = await chunk_model.insert_many_chunks(chunks=chunk_records)
 
     return JSONResponse(
         content={
             "signal": ResponseSignal.PROCESSING_SUCCESS.value,
             "inserted_chunks": inserted_count,
+            "replaced_file_chunks": process_request.do_reset,
         }
     )
