@@ -12,6 +12,12 @@ class ChunkModel(BaseDateModel):
         self.collection = self.db_client[DataBaseEnum.COLLECTION_CHUNK_NAME.value]
 
     async def init_collection(self):
+        # Remove the legacy unique index that allowed only one chunk per project.
+        existing_indexes = await self.collection.index_information()
+        legacy_index_name = "chunk_project_id_index_1"
+        if legacy_index_name in existing_indexes:
+            await self.collection.drop_index(legacy_index_name)
+
         for index in DataChunk.get_indexes():
             await self.collection.create_index(
                 index["key"],
