@@ -145,7 +145,7 @@ The GitHub Actions workflow runs Python compilation and the test suite against a
 Run the tests locally from the `src` directory after configuring `MONGODB_URL` and starting MongoDB:
 
 ```powershell
-..\\.venv\\Scripts\\python.exe -m pytest -q tests
+..\.venv\Scripts\python.exe -m pytest -q tests
 ```
 
 Document extraction unit tests cover UTF-8 text, PDF page metadata, unsupported extensions, missing files, empty extraction results, and loader failures.
