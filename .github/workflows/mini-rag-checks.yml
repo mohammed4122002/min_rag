@@ -2,7 +2,7 @@ name: Mini RAG checks
 
 on:
   push:
-    branches: [fix/stage-1-stability]
+    branches: [main]
   pull_request:
     branches: [main]
     paths:
@@ -58,6 +58,8 @@ jobs:
         working-directory: src
         run: python -m compileall -q .
 
-      - name: Run MongoDB integration tests
+      - name: Run tests
         working-directory: src
+        env:
+          MONGODB_URL: mongodb://127.0.0.1:27017/?directConnection=true
         run: python -m pytest -q tests

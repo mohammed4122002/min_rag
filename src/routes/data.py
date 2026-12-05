@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 
 from controllers.DataController import DataController
 from controllers.ProcessController import ProcessController
+from services.document_extractor import DocumentExtractionError
 from helpers.config import Settings, get_settings
 from models import ResponseSignal
 from models.ChunkModel import ChunkModel
@@ -111,6 +112,8 @@ async def process_endpoint(
         file_content = process_controller.get_file_content(process_request.file_id)
     except (FileNotFoundError, ValueError):
         raise HTTPException(status_code=404, detail="File not found or unsupported")
+    except DocumentExtractionError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     file_chunks = process_controller.process_file_content(
         file_content=file_content,

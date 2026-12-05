@@ -8,7 +8,9 @@ A lightweight **FastAPI document-ingestion API** for Retrieval-Augmented Generat
 
 - FastAPI REST API with interactive OpenAPI documentation.
 - Project-based storage for uploaded documents.
-- PDF and plain-text document loading.
+- PDF and UTF-8 plain-text extraction through a dedicated document extraction service.
+- PDF page metadata and source metadata preserved for downstream chunking.
+- Clear extraction errors for missing, unsupported, empty, or unreadable documents.
 - Configurable file validation, upload size, chunk size, and overlap.
 - LangChain text splitting with source metadata.
 - MongoDB storage for projects and text chunks.
@@ -135,6 +137,18 @@ $body = @{
 
 Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/v1/data/process/demo" -Method Post -ContentType "application/json" -Body $body
 ```
+
+## Automated tests
+
+The GitHub Actions workflow runs Python compilation and the test suite against a temporary MongoDB service on pushes to `main` and pull requests targeting `main`.
+
+Run the tests locally from the `src` directory after configuring `MONGODB_URL` and starting MongoDB:
+
+```powershell
+..\\.venv\\Scripts\\python.exe -m pytest -q tests
+```
+
+Document extraction unit tests cover UTF-8 text, PDF page metadata, unsupported extensions, missing files, empty extraction results, and loader failures.
 
 ## Technology
 

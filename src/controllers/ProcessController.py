@@ -1,11 +1,10 @@
 from pathlib import Path
 
-from langchain_community.document_loaders import PyMuPDFLoader, TextLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from .BaseController import BaseController
 from .ProjectController import ProjectController
-from models import ProcessingEnum
+from services.document_extractor import DocumentExtractor
 
 
 class ProcessController(BaseController):
@@ -13,25 +12,24 @@ class ProcessController(BaseController):
         super().__init__()
         self.project_id = project_id
         self.project_path = Path(ProjectController().get_project_path(project_id)).resolve()
+        self.document_extractor = DocumentExtractor()
 
     def get_file_extension(self, file_id: str):
         return Path(file_id).suffix.lower()
 
-    def get_file_loader(self, file_id: str):
+    def _resolve_project_file(self, file_id: str) -> Path:
         candidate = (self.project_path / file_id).resolve()
         if candidate.parent != self.project_path or not candidate.is_file():
             raise FileNotFoundError("File does not exist in this project")
+        return candidate
 
-        extension = self.get_file_extension(file_id)
-        if extension == ProcessingEnum.TXT.value:
-            return TextLoader(str(candidate), encoding="utf-8")
-        if extension == ProcessingEnum.PDF.value:
-            return PyMuPDFLoader(str(candidate))
-        raise ValueError("Unsupported file extension")
+    def get_file_loader(self, file_id: str):
+        candidate = self._resolve_project_file(file_id)
+        return self.document_extractor.get_loader(candidate)
 
     def get_file_content(self, file_id: str):
-        loader = self.get_file_loader(file_id=file_id)
-        return loader.load()
+        candidate = self._resolve_project_file(file_id)
+        return self.document_extractor.extract(candidate)
 
     def process_file_content(
         self,
