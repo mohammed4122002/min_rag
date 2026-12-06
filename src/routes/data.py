@@ -1,6 +1,7 @@
 import hashlib
 import logging
 import os
+from pathlib import Path
 
 import aiofiles
 from fastapi import APIRouter, Depends, File, HTTPException, Path, Query, Request, UploadFile, status
@@ -8,6 +9,7 @@ from fastapi.responses import JSONResponse
 
 from controllers.DataController import DataController
 from controllers.ProcessController import ProcessController
+from controllers.ProjectController import ProjectController
 from services.document_extractor import DocumentExtractionError
 from helpers.config import Settings, get_settings
 from models import ResponseSignal
@@ -178,14 +180,15 @@ async def process_endpoint(
 
     # Files uploaded before the registry was introduced remain processable.
     # New uploads always have a registry record and receive lifecycle updates.
-    if document and document.status == DocumentStatus.PROCESSING:
-        raise HTTPException(status_code=409, detail="Document is already being processed")
     if document:
-        await document_model.update_status(
+        claimed = await document_model.claim_status(
             project.id,
             process_request.file_id,
             DocumentStatus.PROCESSING.value,
+            blocked_statuses=[DocumentStatus.PROCESSING.value, DocumentStatus.DELETING.value],
         )
+        if not claimed:
+            raise HTTPException(status_code=409, detail="Document is already being processed or deleted")
 
     process_controller = ProcessController(project_id=project_id)
     try:
@@ -278,3 +281,89 @@ async def process_endpoint(
             "status": DocumentStatus.PROCESSED.value if document else None,
         }
     )
+
+
+
+@data_router.delete("/{project_id}/{file_id}")
+async def delete_project_document(
+    request: Request,
+    project_id: str = Path(..., min_length=1, max_length=64, pattern="^[A-Za-z0-9]+$"),
+    file_id: str = Path(..., min_length=1, max_length=255),
+):
+    if (
+        os.path.basename(file_id) != file_id
+        or ".." in file_id
+        or "/" in file_id
+        or chr(92) in file_id
+    ):
+        raise HTTPException(status_code=400, detail="Invalid file_id")
+
+    project = await ProjectModel(request.app.state.db_client).get_project_or_create_one(project_id)
+    document_model = DocumentModel(request.app.state.db_client)
+    document = await document_model.get_by_file_id(project.id, file_id)
+    if document is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+
+    claimed = await document_model.claim_status(
+        project.id,
+        file_id,
+        DocumentStatus.DELETING.value,
+        blocked_statuses=[DocumentStatus.PROCESSING.value, DocumentStatus.DELETING.value],
+    )
+    if not claimed:
+        raise HTTPException(status_code=409, detail="Document is already being processed or deleted")
+
+    project_path = Path(ProjectController().get_project_path(project_id)).resolve()
+    stored_name = document.stored_filename
+    if (
+        not stored_name
+        or os.path.basename(stored_name) != stored_name
+        or ".." in stored_name
+    ):
+        await document_model.update_status(
+            project.id, file_id, DocumentStatus.FAILED.value,
+            last_error="Unsafe stored filename; deletion was stopped",
+        )
+        raise HTTPException(status_code=400, detail="Unsafe stored filename")
+
+    file_path = (project_path / stored_name).resolve()
+    if file_path.parent != project_path:
+        await document_model.update_status(
+            project.id, file_id, DocumentStatus.FAILED.value,
+            last_error="Resolved file path escaped the project directory",
+        )
+        raise HTTPException(status_code=400, detail="Invalid stored file path")
+
+    try:
+        deleted_chunks = await ChunkModel(request.app.state.db_client).delete_chunks_by_file_id(
+            project.id, file_id
+        )
+        # Missing files are acceptable on retry; chunk deletion is also idempotent.
+        if file_path.exists():
+            if not file_path.is_file():
+                raise OSError("Stored path is not a regular file")
+            file_path.unlink()
+
+        deleted = await document_model.delete_by_file_id(project.id, file_id)
+        if not deleted:
+            raise RuntimeError("Document registry record disappeared during deletion")
+    except Exception as exc:
+        logger.exception("Document deletion failed for project=%s file_id=%s", project_id, file_id)
+        await document_model.update_status(
+            project.id,
+            file_id,
+            DocumentStatus.FAILED.value,
+            last_error=f"Deletion incomplete: {exc}"[:2000],
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="Document deletion was incomplete. The record was retained for retry.",
+        ) from exc
+
+    return {
+        "project_id": project_id,
+        "file_id": file_id,
+        "deleted_chunks": deleted_chunks,
+        "deleted_file": True,
+        "deleted_document_record": True,
+    }

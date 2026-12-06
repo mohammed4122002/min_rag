@@ -126,3 +126,28 @@ def test_document_defaults_and_validation():
 
     with pytest.raises(ValueError):
         Document.model_validate({**document.model_dump(), "size_bytes": -1})
+
+
+
+@pytest.mark.asyncio
+async def test_claim_status_blocks_conflicting_lifecycle_states(document_model):
+    project_id = ObjectId()
+    await document_model.create_document(make_document(project_id, "projectA"))
+
+    claimed = await document_model.claim_status(
+        project_id,
+        "file.pdf",
+        DocumentStatus.PROCESSING.value,
+        blocked_statuses=[DocumentStatus.PROCESSING.value, DocumentStatus.DELETING.value],
+    )
+    blocked_delete = await document_model.claim_status(
+        project_id,
+        "file.pdf",
+        DocumentStatus.DELETING.value,
+        blocked_statuses=[DocumentStatus.PROCESSING.value, DocumentStatus.DELETING.value],
+    )
+    loaded = await document_model.get_by_file_id(project_id, "file.pdf")
+
+    assert claimed is True
+    assert blocked_delete is False
+    assert loaded.status == DocumentStatus.PROCESSING

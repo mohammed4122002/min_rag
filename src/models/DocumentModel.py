@@ -32,6 +32,31 @@ class DocumentModel(BaseDateModel):
         )
         return Document.model_validate(record) if record else None
 
+    async def claim_status(
+        self,
+        project_id: ObjectId,
+        file_id: str,
+        new_status: str,
+        *,
+        blocked_statuses: list[str],
+    ) -> bool:
+        """Atomically claim a lifecycle transition unless a conflicting state is active."""
+        result = await self.collection.update_one(
+            {
+                "project_id": project_id,
+                "file_id": file_id,
+                "status": {"$nin": blocked_statuses},
+            },
+            {
+                "$set": {
+                    "status": new_status,
+                    "updated_at": datetime.now(timezone.utc),
+                    "last_error": None,
+                }
+            },
+        )
+        return result.modified_count == 1
+
     async def update_status(
         self,
         project_id: ObjectId,
