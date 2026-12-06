@@ -7,6 +7,7 @@ from .ProjectController import ProjectController
 from services.document_extractor import DocumentExtractor
 from services.text_cleaner import TextCleaner
 from services.document_chunker import DocumentChunker
+from services.document_metadata import DocumentMetadataEnricher
 
 
 class ProcessController(BaseController):
@@ -17,6 +18,7 @@ class ProcessController(BaseController):
         self.document_extractor = DocumentExtractor()
         self.text_cleaner = TextCleaner()
         self.document_chunker = DocumentChunker()
+        self.metadata_enricher = DocumentMetadataEnricher()
 
     def get_file_extension(self, file_id: str):
         return Path(file_id).suffix.lower()
@@ -51,6 +53,4 @@ class ProcessController(BaseController):
             chunk_size=chunk_size,
             overlap_size=overlap_size,
         )
-        for chunk in chunks:
-            chunk.metadata["file_id"] = file_id
-        return chunks
+        return self.metadata_enricher.enrich(chunks, file_id)
