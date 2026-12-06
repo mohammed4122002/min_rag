@@ -203,12 +203,19 @@ async def process_endpoint(
             )
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    file_chunks = process_controller.process_file_content(
-        file_content=file_content,
-        file_id=process_request.file_id,
-        chunk_size=process_request.chunk_size,
-        overlap_size=process_request.overlap_size,
-    )
+    try:
+        file_chunks = process_controller.process_file_content(
+            file_content=file_content,
+            file_id=process_request.file_id,
+            chunk_size=process_request.chunk_size,
+            overlap_size=process_request.overlap_size,
+        )
+    except Exception as exc:
+        if document:
+            await document_model.update_status(
+                project.id, process_request.file_id, DocumentStatus.FAILED.value, last_error=str(exc)
+            )
+        raise
     if not file_chunks:
         if document:
             await document_model.update_status(
