@@ -125,4 +125,4 @@ def test_document_defaults_and_validation():
     assert document.updated_at.tzinfo == timezone.utc
 
     with pytest.raises(ValueError):
-        make_document(ObjectId(), "projectA").model_copy(update={"size_bytes": -1})
+        Document.model_validate({**document.model_dump(), "size_bytes": -1})

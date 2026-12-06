@@ -18,7 +18,6 @@ class Document(BaseModel):
     model_config = ConfigDict(
         arbitrary_types_allowed=True,
         populate_by_name=True,
-        use_enum_values=True,
     )
 
     id: Optional[ObjectId] = Field(default=None, alias="_id")
