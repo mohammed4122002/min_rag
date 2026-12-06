@@ -93,8 +93,16 @@ class ChunkModel(BaseDateModel):
         """
         if batch_size < 1:
             raise ValueError("batch_size must be a positive integer")
+        if not file_id:
+            raise ValueError("file_id must not be empty")
         if not chunks:
             raise ValueError("Cannot replace a file with an empty chunk list")
+
+        chunk_orders = [chunk.chunk_order for chunk in chunks]
+        if len(set(chunk_orders)) != len(chunk_orders):
+            raise ValueError("chunk_order values must be unique within a file")
+        if sorted(chunk_orders) != list(range(1, len(chunks) + 1)):
+            raise ValueError("chunk_order values must be contiguous starting at 1")
 
         batch_id = uuid4().hex
         for chunk in chunks:
