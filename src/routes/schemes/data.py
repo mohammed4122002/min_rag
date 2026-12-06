@@ -6,6 +6,9 @@ class ProcessRequest(BaseModel):
     chunk_size: int = Field(default=512, gt=0)
     overlap_size: int = Field(default=50, ge=0)
     do_reset: bool = Field(
-        default=False,
-        description="When true, replace only the chunks belonging to this file in this project.",
+        default=True,
+        description=(
+            "Replace this file's existing chunks by default. Set false only "
+            "to append an additional processing batch intentionally."
+        ),
     )
