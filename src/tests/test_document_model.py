@@ -1,0 +1,128 @@
+import os
+from datetime import datetime, timezone
+from uuid import uuid4
+
+import pytest
+import pytest_asyncio
+from bson import ObjectId
+from motor.motor_asyncio import AsyncIOMotorClient
+from pymongo.errors import DuplicateKeyError
+
+from models.DocumentModel import DocumentModel
+from models.db_schemes import Document, DocumentStatus
+
+
+@pytest_asyncio.fixture
+async def document_model():
+    client = AsyncIOMotorClient(os.environ["MONGODB_URL"])
+    database_name = f"mini_rag_documents_{uuid4().hex}"
+    model = DocumentModel(client[database_name])
+    try:
+        await model.init_collection()
+        yield model
+    finally:
+        await client.drop_database(database_name)
+        client.close()
+
+
+def make_document(project_id, project_key, file_id="file.pdf"):
+    return Document(
+        file_id=file_id,
+        project_id=project_id,
+        project_key=project_key,
+        original_filename="report.pdf",
+        stored_filename=file_id,
+        content_type="application/pdf",
+        file_extension=".pdf",
+        size_bytes=123,
+        sha256="a" * 64,
+    )
+
+
+@pytest.mark.asyncio
+async def test_create_and_get_document(document_model):
+    project_id = ObjectId()
+    document = make_document(project_id, "projectA")
+
+    created = await document_model.create_document(document)
+    loaded = await document_model.get_by_file_id(project_id, "file.pdf")
+
+    assert created.id is not None
+    assert loaded is not None
+    assert loaded.file_id == "file.pdf"
+    assert loaded.status == DocumentStatus.UPLOADED.value
+    assert loaded.size_bytes == 123
+    assert loaded.sha256 == "a" * 64
+
+
+@pytest.mark.asyncio
+async def test_file_id_is_unique_only_inside_same_project(document_model):
+    project_a = ObjectId()
+    project_b = ObjectId()
+
+    await document_model.create_document(make_document(project_a, "projectA"))
+    await document_model.create_document(make_document(project_b, "projectB"))
+
+    with pytest.raises(DuplicateKeyError):
+        await document_model.create_document(make_document(project_a, "projectA"))
+
+    assert await document_model.collection.count_documents({}) == 2
+
+
+@pytest.mark.asyncio
+async def test_update_status_and_chunk_count(document_model):
+    project_id = ObjectId()
+    await document_model.create_document(make_document(project_id, "projectA"))
+
+    updated = await document_model.update_status(
+        project_id,
+        "file.pdf",
+        DocumentStatus.PROCESSED.value,
+        chunk_count=7,
+    )
+    loaded = await document_model.get_by_file_id(project_id, "file.pdf")
+
+    assert updated is True
+    assert loaded.status == DocumentStatus.PROCESSED.value
+    assert loaded.chunk_count == 7
+    assert loaded.last_error is None
+    assert loaded.updated_at >= loaded.created_at
+
+
+@pytest.mark.asyncio
+async def test_list_documents_is_project_scoped_and_paginated(document_model):
+    project_a = ObjectId()
+    project_b = ObjectId()
+    await document_model.create_document(make_document(project_a, "projectA", "a.pdf"))
+    await document_model.create_document(make_document(project_a, "projectA", "b.pdf"))
+    await document_model.create_document(make_document(project_b, "projectB", "c.pdf"))
+
+    documents, total = await document_model.list_by_project(project_a, page=1, page_size=1)
+
+    assert total == 2
+    assert len(documents) == 1
+    assert documents[0].file_id in {"a.pdf", "b.pdf"}
+
+
+@pytest.mark.asyncio
+async def test_delete_document_is_project_scoped(document_model):
+    project_a = ObjectId()
+    project_b = ObjectId()
+    await document_model.create_document(make_document(project_a, "projectA"))
+    await document_model.create_document(make_document(project_b, "projectB"))
+
+    assert await document_model.delete_by_file_id(project_a, "file.pdf") is True
+    assert await document_model.get_by_file_id(project_a, "file.pdf") is None
+    assert await document_model.get_by_file_id(project_b, "file.pdf") is not None
+
+
+def test_document_defaults_and_validation():
+    document = make_document(ObjectId(), "projectA")
+
+    assert document.status == DocumentStatus.UPLOADED
+    assert document.chunk_count == 0
+    assert document.created_at.tzinfo == timezone.utc
+    assert document.updated_at.tzinfo == timezone.utc
+
+    with pytest.raises(ValueError):
+        make_document(ObjectId(), "projectA").model_copy(update={"size_bytes": -1})

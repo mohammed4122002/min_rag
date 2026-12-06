@@ -5,6 +5,7 @@ from motor.motor_asyncio import AsyncIOMotorClient
 
 from helpers.config import get_settings
 from models.ChunkModel import ChunkModel
+from models.DocumentModel import DocumentModel
 from models.ProjectModel import ProjectModel
 from routes import base, data
 
@@ -18,9 +19,10 @@ async def lifespan(app: FastAPI):
         app.state.mongo_conn = mongo_conn
         app.state.db_client = mongo_conn[settings.MONGODB_DATABASE]
 
-        # Create required indexes on every startup (create_index is idempotent).
+        # Index creation is idempotent and does not rewrite existing records.
         await ProjectModel(app.state.db_client).init_collection()
         await ChunkModel(app.state.db_client).init_collection()
+        await DocumentModel(app.state.db_client).init_collection()
         yield
     finally:
         mongo_conn.close()
