@@ -43,6 +43,7 @@ class DocumentChunker:
             chunk_overlap=overlap_size,
             length_function=len,
             separators=self.SEPARATORS,
+            keep_separator="end",
             add_start_index=True,
         )
 
