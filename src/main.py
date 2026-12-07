@@ -31,8 +31,8 @@ async def lifespan(app: FastAPI):
             vector_size=settings.EMBEDDING_DIMENSIONS,
             api_key=settings.QDRANT_API_KEY,
         )
-        await vector_store.ensure_collection()
         app.state.vector_store = vector_store
+        await vector_store.ensure_collection()
         yield
     finally:
         if hasattr(app.state, "vector_store"):
