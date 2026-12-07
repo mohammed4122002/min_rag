@@ -7,6 +7,7 @@ from helpers.config import get_settings
 from models.ChunkModel import ChunkModel
 from models.DocumentModel import DocumentModel
 from models.ProjectModel import ProjectModel
+from services.embedding_provider import FastEmbedProvider
 from services.vector_store import QdrantVectorStore
 from routes import base, data
 
@@ -33,6 +34,14 @@ async def lifespan(app: FastAPI):
         )
         app.state.vector_store = vector_store
         await vector_store.ensure_collection()
+        app.state.embedding_provider = FastEmbedProvider(
+            model_name=settings.EMBEDDING_MODEL,
+            expected_dimensions=settings.EMBEDDING_DIMENSIONS,
+            batch_size=settings.EMBEDDING_BATCH_SIZE,
+            max_input_tokens=settings.EMBEDDING_MAX_TOKENS,
+        )
+        app.state.embedding_model = settings.EMBEDDING_MODEL
+        app.state.embedding_batch_size = settings.EMBEDDING_BATCH_SIZE
         yield
     finally:
         if hasattr(app.state, "vector_store"):
