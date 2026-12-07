@@ -37,12 +37,31 @@ async def project_db():
         client.close()
 
 
-def make_request(database, *, auth_required=True, admin_key=None):
+class FakeRateLimiter:
+    def __init__(self, error=None):
+        self.error = error
+        self.calls = []
+
+    async def check(self, subject, *, limit, window_seconds):
+        self.calls.append(
+            {"subject": subject, "limit": limit, "window_seconds": window_seconds}
+        )
+        if self.error:
+            raise self.error
+        return {"limit": limit, "remaining": limit - 1, "reset_after": window_seconds}
+
+
+def make_request(database, *, auth_required=True, admin_key=None, rate_limiter=None):
     state = SimpleNamespace(
         db_client=database,
+        rate_limiter=rate_limiter or FakeRateLimiter(),
         settings=SimpleNamespace(
             AUTH_REQUIRED=auth_required,
             PROJECT_ADMIN_KEY=admin_key,
+            RATE_LIMIT_REQUESTS=60,
+            RATE_LIMIT_WINDOW_SECONDS=60,
+            PROJECT_CREATE_REQUESTS=5,
+            PROJECT_CREATE_WINDOW_SECONDS=3600,
         ),
     )
     return SimpleNamespace(app=SimpleNamespace(state=state))
@@ -149,6 +168,7 @@ async def test_data_router_enforces_project_key_header(project_db):
     app = FastAPI()
     app.state.db_client = project_db
     app.state.settings = request.app.state.settings
+    app.state.rate_limiter = request.app.state.rate_limiter
     app.include_router(data_router)
 
     async with httpx.AsyncClient(
@@ -177,6 +197,7 @@ async def test_auth_can_be_disabled_for_local_development(project_db):
     app = FastAPI()
     app.state.db_client = project_db
     app.state.settings = request.app.state.settings
+    app.state.rate_limiter = request.app.state.rate_limiter
     app.include_router(data_router)
 
     async with httpx.AsyncClient(
@@ -186,3 +207,43 @@ async def test_auth_can_be_disabled_for_local_development(project_db):
         response = await client.get("/api/v1/data/list/localProject")
 
     assert response.status_code == 200
+
+
+
+@pytest.mark.asyncio
+async def test_project_access_dependency_returns_429_when_rate_limited(project_db):
+    from services.rate_limiter import RateLimitExceeded
+
+    request = make_request(
+        project_db,
+        rate_limiter=FakeRateLimiter(error=RateLimitExceeded(17)),
+    )
+    created = await create_project(
+        make_request(project_db),
+        ProjectCreateRequest(project_id="projectA"),
+    )
+
+    with pytest.raises(HTTPException) as error:
+        await require_project_access(request, "projectA", created["api_key"])
+
+    assert error.value.status_code == 429
+    assert error.value.headers["Retry-After"] == "17"
+
+
+@pytest.mark.asyncio
+async def test_project_creation_is_rate_limited(project_db):
+    from services.rate_limiter import RateLimitExceeded
+
+    request = make_request(
+        project_db,
+        rate_limiter=FakeRateLimiter(error=RateLimitExceeded(3600)),
+    )
+
+    with pytest.raises(HTTPException) as error:
+        await create_project(
+            request,
+            ProjectCreateRequest(project_id="projectA"),
+        )
+
+    assert error.value.status_code == 429
+    assert error.value.headers["Retry-After"] == "3600"
