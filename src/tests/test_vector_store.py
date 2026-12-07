@@ -8,6 +8,7 @@ class FakeQdrantClient:
     def __init__(self, exists=False, vector_size=3):
         self.exists = exists
         self.vector_size = vector_size
+        self.payload_schema = {}
         self.created = []
         self.indexes = []
         self.upserted = []
@@ -43,12 +44,18 @@ class FakeQdrantClient:
                             },
                         )()
                     },
-                )()
+                )(),
+                "payload_schema": self.payload_schema,
             },
         )()
 
     async def create_payload_index(self, **kwargs):
         self.indexes.append(kwargs)
+        self.payload_schema[kwargs["field_name"]] = type(
+            "PayloadIndex",
+            (),
+            {"data_type": models.PayloadSchemaType.KEYWORD},
+        )()
 
     async def upsert(self, **kwargs):
         self.upserted.append(kwargs)
@@ -215,3 +222,17 @@ async def test_existing_collection_with_wrong_vector_size_is_rejected():
 
     with pytest.raises(VectorStoreError, match="schema does not match"):
         await store.ensure_collection()
+
+
+
+@pytest.mark.asyncio
+async def test_ensure_collection_is_idempotent_for_existing_payload_indexes():
+    client = FakeQdrantClient()
+    store = make_store(client)
+
+    await store.ensure_collection()
+    first_index_count = len(client.indexes)
+    await store.ensure_collection()
+
+    assert first_index_count == 3
+    assert len(client.indexes) == first_index_count

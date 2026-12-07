@@ -46,23 +46,31 @@ class QdrantVectorStore:
                         distance=models.Distance.COSINE,
                     ),
                 )
-            else:
-                collection = await self.client.get_collection(self.collection_name)
-                vectors_config = collection.config.params.vectors
-                if not isinstance(vectors_config, models.VectorParams):
-                    raise VectorStoreError(
-                        "Existing Qdrant collection must use one unnamed dense vector"
-                    )
-                if (
-                    vectors_config.size != self.vector_size
-                    or vectors_config.distance != models.Distance.COSINE
-                ):
-                    raise VectorStoreError(
-                        "Existing Qdrant collection vector schema does not match "
-                        "the configured dimensions and cosine distance"
-                    )
 
+            collection = await self.client.get_collection(self.collection_name)
+            vectors_config = collection.config.params.vectors
+            if not isinstance(vectors_config, models.VectorParams):
+                raise VectorStoreError(
+                    "Qdrant collection must use one unnamed dense vector"
+                )
+            if (
+                vectors_config.size != self.vector_size
+                or vectors_config.distance != models.Distance.COSINE
+            ):
+                raise VectorStoreError(
+                    "Qdrant collection vector schema does not match "
+                    "the configured dimensions and cosine distance"
+                )
+
+            payload_schema = collection.payload_schema or {}
             for field_name in ("project_id", "file_id", "generation_id"):
+                existing_index = payload_schema.get(field_name)
+                if existing_index is not None:
+                    if existing_index.data_type != models.PayloadSchemaType.KEYWORD:
+                        raise VectorStoreError(
+                            f"Qdrant payload index {field_name} must use keyword type"
+                        )
+                    continue
                 await self.client.create_payload_index(
                     collection_name=self.collection_name,
                     field_name=field_name,
