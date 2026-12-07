@@ -2,7 +2,7 @@
 
 A lightweight **FastAPI document-ingestion API** for Retrieval-Augmented Generation (RAG) workflows. Upload PDF and text files, organize them by project, extract their text, split it into chunks, and store project/chunk records in MongoDB.
 
-> **Project status:** Registered document processing, generation-aware Qdrant indexing, project-scoped semantic search, and optional grounded answer generation with source citations are implemented. Reranking, evaluation on a representative labeled Arabic/English dataset, and user authentication are still under development.
+> **Project status:** Registered document processing, generation-aware Qdrant indexing, project-scoped semantic search, and optional grounded answer generation with source citations are implemented. Reranking, evaluation on a representative labeled Arabic/English dataset, user accounts/membership, and rate limiting are still under development.
 
 ## Features
 
@@ -25,6 +25,7 @@ A lightweight **FastAPI document-ingestion API** for Retrieval-Augmented Generat
 - Project-scoped Qdrant deletion before MongoDB chunk/file deletion.
 - Hybrid dense semantic + BM25 lexical search using Reciprocal Rank Fusion (RRF), with active-generation filtering and MongoDB ownership revalidation.
 - Optional grounded answer generation through the OpenAI Responses API, with source-only instructions and citation validation.
+- Project API-key authentication with hashed key storage, rotation, and an admin-only legacy-key issuance path.
 
 ## Requirements
 
@@ -214,7 +215,7 @@ Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:8000/api/v1/data/list/demoP
 
 Rotate a key with the current X-Project-Key header. The previous key becomes invalid immediately. For a legacy project that has no key, configure a strong PROJECT_ADMIN_KEY in the environment and call the issue-key endpoint with the X-Project-Admin-Key header. Never commit either secret.
 
-Set AUTH_REQUIRED=false only for isolated local development. Keep it true in any shared or deployed environment. Project keys provide project-level access control, not user accounts or membership management; rate limiting and user identity are still future security work.
+Set AUTH_REQUIRED=false only for isolated local development. Keep it true in any shared or deployed environment. Project keys provide project-level access control, not user accounts or membership management; rate limiting, quotas, and user identity are still future security work.
 
 ## Retrieval evaluation
 
@@ -239,7 +240,7 @@ Each processing run writes a new vector generation. The document registry's acti
 
 ## Technology
 
-Python · FastAPI · Motor · MongoDB · Qdrant · FastEmbed · LangChain · PyMuPDF · Docker Compose
+Python · FastAPI · Motor · MongoDB · Qdrant · FastEmbed · OpenAI Responses API · LangChain · PyMuPDF · Docker Compose
 
 ## License
 
