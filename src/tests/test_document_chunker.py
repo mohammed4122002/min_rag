@@ -77,3 +77,8 @@ def test_validates_chunk_configuration():
 
 def test_returns_empty_for_no_documents():
     assert DocumentChunker().split([]) == []
+
+
+def test_default_chunk_configuration_is_aligned_with_embedding_baseline():
+    assert DocumentChunker.DEFAULT_CHUNK_SIZE == 256
+    assert DocumentChunker.DEFAULT_OVERLAP_SIZE == 32
