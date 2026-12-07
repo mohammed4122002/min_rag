@@ -2,7 +2,7 @@
 
 A lightweight **FastAPI document-ingestion API** for Retrieval-Augmented Generation (RAG) workflows. Upload PDF and text files, organize them by project, extract their text, split it into chunks, and store project/chunk records in MongoDB.
 
-> **Project status:** This repository currently implements document ingestion and chunk storage. Embeddings, vector search, retrieval, and LLM answer generation are not implemented yet.
+> **Project status:** Document ingestion, lifecycle tracking, a local embedding provider, and Qdrant vector-store primitives are implemented. Automatic chunk indexing, retrieval endpoints, grounded LLM answers, and user authentication are still under development.
 
 ## Features
 
@@ -19,11 +19,13 @@ A lightweight **FastAPI document-ingestion API** for Retrieval-Augmented Generat
 - Paginated document listing and safe project-scoped document deletion.
 - Processing/deletion lifecycle claims to reject conflicting operations on the same registered document.
 - File-scoped chunk replacement when reprocessing a document.
+- Lazy-loaded local multilingual embeddings through FastEmbed (no GPU or paid embedding API required).
+- Qdrant vector collection initialization with project-scoped upsert, search, and deletion primitives.
 
 ## Requirements
 
 - Python 3.10+
-- Docker Desktop (for local MongoDB)
+- Docker Desktop (for local MongoDB and Qdrant)
 - Dependencies from `src/requirements.txt`
 
 ## Getting started on Windows
@@ -54,7 +56,7 @@ The example configuration is for local development. The MongoDB container runs w
 docker compose -f docker/docker-compose.yml up -d
 ```
 
-The database is exposed locally at port `27007` and its data is persisted in the `mongodata` Docker volume.
+MongoDB is exposed locally at port `27007` and persists data in the `mongodata` volume. Qdrant is exposed locally at ports `6333` (HTTP) and `6334` (gRPC), with vector data persisted in the `qdrantdata` volume. Its local dashboard is available at `http://127.0.0.1:6333/dashboard`.
 
 ### 4. Start the API
 
@@ -65,7 +67,7 @@ Set-Location src
 
 The server listens at `http://127.0.0.1:8000`. Open `http://127.0.0.1:8000/docs` to try the endpoints. Press `Ctrl+C` in the server terminal to stop it.
 
-To stop MongoDB while preserving its data:
+To stop MongoDB and Qdrant while preserving their data:
 
 ```powershell
 docker compose -f docker/docker-compose.yml stop
@@ -81,7 +83,13 @@ The application reads these settings from `src/.env`:
 | --- | --- |
 | `APP_NAME` | Application name. |
 | `APP_VERSION` | Application version. |
-| `OPENAI_API_KEY` | Reserved for the later LLM/embedding integration; currently required by settings. |
+| `OPENAI_API_KEY` | Optional; reserved for a future LLM answer-generation provider. Local embeddings do not use it. |
+| `EMBEDDING_MODEL` | FastEmbed model ID used for local document/query embeddings. |
+| `EMBEDDING_DIMENSIONS` | Expected vector dimensions; must match the selected model and Qdrant collection. |
+| `EMBEDDING_BATCH_SIZE` | Number of texts embedded per batch. |
+| `QDRANT_URL` | Qdrant HTTP endpoint. |
+| `QDRANT_API_KEY` | Optional Qdrant API key for secured/managed deployments. |
+| `QDRANT_COLLECTION_NAME` | Versioned Qdrant collection name. |
 | `FILE_ALLOWED_TYPES` | Allowed MIME types: `text/plain` and `application/pdf`. |
 | `FILE_MAX_SIZE` | Maximum upload size in megabytes. |
 | `FILE_DEFAULT_CHUNK_SIZE` | Number of bytes read per upload operation. |
@@ -122,7 +130,7 @@ For a secured or remote MongoDB deployment, configure authentication and network
 
 When `do_reset` is `true`, the API replaces only the chunks belonging to the specified file inside the specified project. It does not intentionally delete chunks belonging to other files in that project. The replacement first stores the new chunks under a temporary batch marker, then removes the previous chunks for that file. If inserting the new chunks fails, the staged chunks are cleaned up and the previous chunks are retained.
 
-This is a staged replacement, not a MongoDB multi-document transaction. A process or machine crash between staging and cleanup can leave both old and new generations. Also, MongoDB `delete_many` is not atomic across all matching documents, so an error during the deletion step can leave the previous generation partially deleted. Concurrent reprocessing of the same file is not yet serialized. For strict production guarantees, the next design step should use a replica-set transaction or an explicit active-generation pointer, plus a per-file processing lock.
+This is a staged replacement, not a MongoDB multi-document transaction. A process or machine crash between staging and cleanup can leave both old and new generations. Also, MongoDB `delete_many` is not atomic across all matching documents, so an error during the deletion step can leave the previous generation partially deleted. Registered documents use a conditional lifecycle claim to reject concurrent processing/deletion attempts, but this does not make the underlying multi-step replacement transactional.
 
 Registered documents move through `uploaded`, `processing`, `processed`, and `failed` states; `deleting` is used while a delete operation is active. A document cannot be claimed for deletion while it is processing, and a second processing request is rejected while processing or deleting is active. Documents uploaded before the registry was introduced remain processable, but they do not appear in the registry listing and cannot use the registry-backed delete endpoint.
 
@@ -161,9 +169,15 @@ Run the tests locally from the `src` directory after configuring `MONGODB_URL` a
 
 Document extraction unit tests cover UTF-8 text, PDF page metadata, unsupported extensions, missing files, empty extraction results, and loader failures.
 
+## Embedding and vector-search status
+
+The API initializes a Qdrant collection at startup, and the repository includes a lazy FastEmbed provider plus project-filtered vector-store operations. The initial model setting is `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` (384 dimensions). It is a baseline candidate, not yet validated as the final Arabic/English retrieval model. The model has a 128-token sequence limit, so chunk token lengths must be measured and truncation prevented before automatic indexing is enabled. See [the Stage 2.7 architecture decision](docs/architecture/embedding-and-vector-search.md).
+
+The embedding provider and vector store are not yet connected to the document-processing endpoint. Existing chunks are still stored in MongoDB only; no automatic vector indexing or retrieval endpoint is available yet.
+
 ## Technology
 
-Python · FastAPI · Motor · MongoDB · LangChain · PyMuPDF · Docker Compose
+Python · FastAPI · Motor · MongoDB · Qdrant · FastEmbed · LangChain · PyMuPDF · Docker Compose
 
 ## License
 
