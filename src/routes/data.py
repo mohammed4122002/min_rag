@@ -19,6 +19,7 @@ from services.document_indexer import DocumentIndexer
 from services.embedding_provider import EmbeddingError, EmbeddingInputTooLong
 from services.llm_provider import LLMGenerationError
 from services.vector_store import VectorStoreError
+from services.project_security import require_project_access
 from helpers.config import Settings, get_settings
 from models import ResponseSignal
 from models.ChunkModel import ChunkModel
@@ -32,6 +33,7 @@ logger = logging.getLogger("uvicorn.error")
 data_router = APIRouter(
     prefix="/api/v1/data",
     tags=["api_v1", "data"],
+    dependencies=[Depends(require_project_access)],
 )
 
 

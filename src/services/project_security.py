@@ -1,0 +1,43 @@
+"""Project API-key generation, hashing, and request authentication."""
+
+import hashlib
+import hmac
+import secrets
+
+from fastapi import Header, HTTPException, Path, Request
+
+from models.ProjectModel import ProjectModel
+
+
+def generate_project_api_key() -> str:
+    return "mrk_" + secrets.token_urlsafe(32)
+
+
+def hash_project_api_key(api_key: str) -> str:
+    return hashlib.sha256(api_key.encode("utf-8")).hexdigest()
+
+
+def verify_project_api_key(api_key: str, stored_hash: str | None) -> bool:
+    if not api_key or not stored_hash:
+        return False
+    return hmac.compare_digest(hash_project_api_key(api_key), stored_hash)
+
+
+async def require_project_access(
+    request: Request,
+    project_id: str = Path(..., min_length=1, max_length=64, pattern="^[A-Za-z0-9]+$"),
+    x_project_key: str | None = Header(default=None, alias="X-Project-Key"),
+):
+    settings = request.app.state.settings
+    if not settings.AUTH_REQUIRED:
+        return None
+
+    project = await ProjectModel(request.app.state.db_client).get_by_project_id(project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    if not x_project_key:
+        raise HTTPException(status_code=401, detail="X-Project-Key header is required")
+    if not verify_project_api_key(x_project_key, project.api_key_hash):
+        raise HTTPException(status_code=403, detail="Invalid project API key")
+    return project
