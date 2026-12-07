@@ -77,6 +77,8 @@ class QdrantVectorStore:
                     field_schema=models.PayloadSchemaType.KEYWORD,
                     wait=True,
                 )
+        except VectorStoreError:
+            raise
         except Exception as exc:
             raise VectorStoreError("Could not initialize Qdrant collection") from exc
 
