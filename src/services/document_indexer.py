@@ -84,7 +84,7 @@ class DocumentIndexer:
 
                 points.append(
                     {
-                        "id": str(uuid5(NAMESPACE_URL, f"mini-rag:{chunk.id}")),
+                        "id": str(uuid5(NAMESPACE_URL, f"mini-rag:{chunk.id}:{generation_id}")),
                         "vector": vector,
                         "payload": point_payload,
                     }

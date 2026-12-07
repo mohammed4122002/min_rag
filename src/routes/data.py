@@ -269,11 +269,12 @@ async def process_endpoint(
     active_generation_id = None
     if document:
         generation_id = uuid4().hex
-        chunks_to_index = await chunk_model.get_chunks_by_file_id(
-            project.id,
-            process_request.file_id,
-        )
+        chunks_to_index = []
         try:
+            chunks_to_index = await chunk_model.get_chunks_by_file_id(
+                project.id,
+                process_request.file_id,
+            )
             indexer = DocumentIndexer(
                 embedding_provider=request.app.state.embedding_provider,
                 vector_store=request.app.state.vector_store,
@@ -298,6 +299,14 @@ async def process_endpoint(
                 raise RuntimeError("Document registry record disappeared after vector indexing")
             active_generation_id = generation_id
         except Exception as exc:
+            try:
+                await request.app.state.vector_store.delete_generation(
+                    project_id=str(project.id),
+                    file_id=process_request.file_id,
+                    generation_id=generation_id,
+                )
+            except Exception:
+                logger.exception("Could not clean up failed vector generation %s", generation_id)
             await document_model.update_status(
                 project.id,
                 process_request.file_id,

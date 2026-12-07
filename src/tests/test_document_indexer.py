@@ -196,3 +196,27 @@ async def test_indexer_cleans_generation_when_embedding_count_is_wrong():
         )
 
     assert store.deleted_generations
+
+
+
+@pytest.mark.asyncio
+async def test_same_chunk_gets_distinct_point_id_for_new_generation():
+    project_id = ObjectId()
+    chunk = make_chunk(project_id=project_id)
+    store = FakeVectorStore()
+    provider = FakeEmbeddingProvider()
+    indexer = DocumentIndexer(
+        embedding_provider=provider,
+        vector_store=store,
+        model_name="test-model",
+    )
+
+    for generation_id in ("generation-1", "generation-2"):
+        await indexer.index_chunks(
+            project_id=str(project_id),
+            file_id="report.pdf",
+            generation_id=generation_id,
+            chunks=[chunk],
+        )
+
+    assert store.upserted[0]["id"] != store.upserted[1]["id"]
