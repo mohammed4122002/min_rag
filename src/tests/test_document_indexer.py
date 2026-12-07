@@ -72,7 +72,7 @@ async def test_indexer_embeds_and_upserts_project_scoped_points():
     assert count == 1
     assert provider.calls == [["chunk 1"]]
     point = store.upserted[0]
-    assert point["payload"]["project_id"] == "project-object-id"
+    assert point["payload"]["project_id"] == str(project_id)
     assert point["payload"]["file_id"] == "report.pdf"
     assert point["payload"]["mongo_chunk_id"] == str(chunk.id)
     assert point["payload"]["generation_id"] == "generation-1"
