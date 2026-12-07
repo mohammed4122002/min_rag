@@ -191,7 +191,7 @@ The API initializes a Qdrant collection at startup. Registered document processi
 
 The initial model setting is `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` (384 dimensions). It is a baseline candidate, not yet validated as the final Arabic/English retrieval model. Its 128-token input limit is enforced before embedding through FastEmbed token counting. If a chunk exceeds the configured limit, processing fails rather than silently indexing truncated text; retry with a smaller `chunk_size`. The default is 256 characters with 32 characters of overlap to reduce the chance of exceeding the model's context window. See [the Stage 2.7 architecture decision](docs/architecture/embedding-and-vector-search.md).
 
-Each processing run writes a new vector generation. The document registry's active generation is switched only after all vectors are stored; previous generations are then cleaned up best-effort. A failed run leaves the document in `failed` state and attempts to remove its incomplete vector generation. Semantic search and retrieval endpoints are not implemented yet.
+Each processing run writes a new vector generation. The document registry's active generation is switched only after all vectors are stored; previous generations are then cleaned up best-effort. A failed run leaves the document in `failed` state and attempts to remove its incomplete vector generation. The semantic search endpoint is available and revalidates results against MongoDB. Hybrid retrieval, reranking, evaluation on a labeled Arabic/English dataset, and LLM answer generation are not implemented yet.
 
 ## Technology
 
