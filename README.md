@@ -2,7 +2,7 @@
 
 A lightweight **FastAPI document-ingestion API** for Retrieval-Augmented Generation (RAG) workflows. Upload PDF and text files, organize them by project, extract their text, split it into chunks, and store project/chunk records in MongoDB.
 
-> **Project status:** Document ingestion, lifecycle tracking, a local embedding provider, and Qdrant vector-store primitives are implemented. Automatic chunk indexing, retrieval endpoints, grounded LLM answers, and user authentication are still under development.
+> **Project status:** Registered document processing now includes local embedding generation and generation-aware Qdrant indexing. Semantic retrieval endpoints, grounded LLM answers, hybrid search/reranking, and user authentication are still under development.
 
 ## Features
 
@@ -20,7 +20,9 @@ A lightweight **FastAPI document-ingestion API** for Retrieval-Augmented Generat
 - Processing/deletion lifecycle claims to reject conflicting operations on the same registered document.
 - File-scoped chunk replacement when reprocessing a document.
 - Lazy-loaded local multilingual embeddings through FastEmbed (no GPU or paid embedding API required).
-- Qdrant vector collection initialization with project-scoped upsert, search, and deletion primitives.
+- Automatic embedding and Qdrant indexing for registered documents after chunk persistence.
+- Generation-aware vector point IDs and active-generation tracking to avoid exposing partial re-indexing results.
+- Project-scoped Qdrant deletion before MongoDB chunk/file deletion.
 
 ## Requirements
 
@@ -50,7 +52,7 @@ if (-not (Test-Path src\.env)) {
 
 The example configuration is for local development. The MongoDB container runs without authentication and is bound to localhost only. Do not expose this configuration to a public server.
 
-### 3. Start MongoDB
+### 3. Start MongoDB and Qdrant
 
 ```powershell
 docker compose -f docker/docker-compose.yml up -d
@@ -87,6 +89,7 @@ The application reads these settings from `src/.env`:
 | `EMBEDDING_MODEL` | FastEmbed model ID used for local document/query embeddings. |
 | `EMBEDDING_DIMENSIONS` | Expected vector dimensions; must match the selected model and Qdrant collection. |
 | `EMBEDDING_BATCH_SIZE` | Number of texts embedded per batch. |
+| `EMBEDDING_MAX_TOKENS` | Maximum token count accepted for each text/query before embedding; default is 128 for the baseline model. |
 | `QDRANT_URL` | Qdrant HTTP endpoint. |
 | `QDRANT_API_KEY` | Optional Qdrant API key for secured/managed deployments. |
 | `QDRANT_COLLECTION_NAME` | Versioned Qdrant collection name. |
@@ -106,9 +109,9 @@ For a secured or remote MongoDB deployment, configure authentication and network
 | --- | --- | --- |
 | `GET` | `/api/v1/` | Return the configured application name and version. |
 | `POST` | `/api/v1/data/upload/{project_id}` | Validate and upload a PDF or TXT document. |
-| `POST` | `/api/v1/data/process/{project_id}` | Extract, clean, split, and store a document's chunks. |
+| `POST` | `/api/v1/data/process/{project_id}` | Extract, clean, split, persist chunks, generate embeddings, and index registered documents in Qdrant. |
 | `GET` | `/api/v1/data/list/{project_id}` | List registered documents for a project with pagination and lifecycle metadata. |
-| `DELETE` | `/api/v1/data/{project_id}/{file_id}` | Delete one registered document, its project-scoped chunks, and its stored file. |
+| `DELETE` | `/api/v1/data/{project_id}/{file_id}` | Delete one registered document's vectors, project-scoped chunks, stored file, and registry record. |
 
 ### Test with Swagger UI
 
@@ -132,9 +135,9 @@ When `do_reset` is `true`, the API replaces only the chunks belonging to the spe
 
 This is a staged replacement, not a MongoDB multi-document transaction. A process or machine crash between staging and cleanup can leave both old and new generations. Also, MongoDB `delete_many` is not atomic across all matching documents, so an error during the deletion step can leave the previous generation partially deleted. Registered documents use a conditional lifecycle claim to reject concurrent processing/deletion attempts, but this does not make the underlying multi-step replacement transactional.
 
-Registered documents move through `uploaded`, `processing`, `processed`, and `failed` states; `deleting` is used while a delete operation is active. A document cannot be claimed for deletion while it is processing, and a second processing request is rejected while processing or deleting is active. Documents uploaded before the registry was introduced remain processable, but they do not appear in the registry listing and cannot use the registry-backed delete endpoint.
+Registered documents move through `uploaded`, `processing`, `processed`, and `failed` states; `deleting` is used while a delete operation is active. A registered document becomes `processed` only after its chunks are embedded and the complete vector generation is stored in Qdrant. A document cannot be claimed for deletion while it is processing, and a second processing request is rejected while processing or deleting is active. Documents uploaded before the registry was introduced remain processable, but they do not appear in the registry listing and cannot use the registry-backed delete endpoint.
 
-Deletion is deliberately scoped by both project and file ID. It removes the matching chunks, then the stored file, and finally the registry record. These operations span MongoDB and the local filesystem and are not a single transaction. If a step fails, the registry record is retained with a failure status so the operation can be investigated and retried; already completed deletion steps are designed to be repeatable.
+Deletion is deliberately scoped by both project and file ID. It removes matching Qdrant vectors first, then MongoDB chunks, the stored file, and finally the registry record. These operations span MongoDB and the local filesystem and are not a single transaction. If a step fails, the registry record is retained with a failure status so the operation can be investigated and retried; already completed deletion steps are designed to be repeatable.
 
 When `do_reset` is `false`, processing appends chunks and repeated requests can create duplicates. Registered-document processing requests are serialized by a conditional lifecycle claim, but appending is still an explicit opt-in behavior.
 
@@ -171,9 +174,11 @@ Document extraction unit tests cover UTF-8 text, PDF page metadata, unsupported 
 
 ## Embedding and vector-search status
 
-The API initializes a Qdrant collection at startup, and the repository includes a lazy FastEmbed provider plus project-filtered vector-store operations. The initial model setting is `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` (384 dimensions). It is a baseline candidate, not yet validated as the final Arabic/English retrieval model. The model has a 128-token sequence limit, so chunk token lengths must be measured and truncation prevented before automatic indexing is enabled. See [the Stage 2.7 architecture decision](docs/architecture/embedding-and-vector-search.md).
+The API initializes a Qdrant collection at startup. Registered document processing uses a lazy FastEmbed provider and writes generation-scoped vector points after MongoDB chunk persistence. MongoDB remains authoritative for chunk text and provenance; Qdrant stores vectors and project/file/chunk references.
 
-The embedding provider and vector store are not yet connected to the document-processing endpoint. Existing chunks are still stored in MongoDB only; no automatic vector indexing or retrieval endpoint is available yet.
+The initial model setting is `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` (384 dimensions). It is a baseline candidate, not yet validated as the final Arabic/English retrieval model. Its 128-token input limit is enforced before embedding through FastEmbed token counting. If a chunk exceeds the configured limit, processing fails rather than silently indexing truncated text; retry with a smaller `chunk_size`. See [the Stage 2.7 architecture decision](docs/architecture/embedding-and-vector-search.md).
+
+Each processing run writes a new vector generation. The document registry's active generation is switched only after all vectors are stored; previous generations are then cleaned up best-effort. A failed run leaves the document in `failed` state and attempts to remove its incomplete vector generation. Semantic search and retrieval endpoints are not implemented yet.
 
 ## Technology
 
