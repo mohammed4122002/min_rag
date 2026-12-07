@@ -2,7 +2,7 @@
 
 A lightweight **FastAPI document-ingestion API** for Retrieval-Augmented Generation (RAG) workflows. Upload PDF and text files, organize them by project, extract their text, split it into chunks, and store project/chunk records in MongoDB.
 
-> **Project status:** Registered document processing includes local embedding generation and generation-aware Qdrant indexing, and a project-scoped semantic chunk-search endpoint is available. Grounded LLM answers, hybrid search/reranking, and user authentication are still under development.
+> **Project status:** Registered document processing, generation-aware Qdrant indexing, project-scoped semantic search, and optional grounded answer generation with source citations are implemented. Hybrid search/reranking, evaluation on a labeled Arabic/English dataset, and user authentication are still under development.
 
 ## Features
 
@@ -24,6 +24,7 @@ A lightweight **FastAPI document-ingestion API** for Retrieval-Augmented Generat
 - Generation-aware vector point IDs and active-generation tracking to avoid exposing partial re-indexing results.
 - Project-scoped Qdrant deletion before MongoDB chunk/file deletion.
 - Semantic chunk search with active-generation filtering and MongoDB ownership revalidation.
+- Optional grounded answer generation through the OpenAI Responses API, with source-only instructions and citation validation.
 
 ## Requirements
 
@@ -86,7 +87,9 @@ The application reads these settings from `src/.env`:
 | --- | --- |
 | `APP_NAME` | Application name. |
 | `APP_VERSION` | Application version. |
-| `OPENAI_API_KEY` | Optional; reserved for a future LLM answer-generation provider. Local embeddings do not use it. |
+| `OPENAI_API_KEY` | Optional; enables grounded answer generation. Local embeddings and semantic search do not use it. |
+| `OPENAI_MODEL` | OpenAI Responses model; default is `gpt-6.2-sol`. |
+| `OPENAI_MAX_OUTPUT_TOKENS` | Maximum generated answer tokens. |
 | `EMBEDDING_MODEL` | FastEmbed model ID used for local document/query embeddings. |
 | `EMBEDDING_DIMENSIONS` | Expected vector dimensions; must match the selected model and Qdrant collection. |
 | `EMBEDDING_BATCH_SIZE` | Number of texts embedded per batch. |
@@ -112,7 +115,8 @@ For a secured or remote MongoDB deployment, configure authentication and network
 | `POST` | `/api/v1/data/upload/{project_id}` | Validate and upload a PDF or TXT document. |
 | `POST` | `/api/v1/data/process/{project_id}` | Extract, clean, split, persist chunks, generate embeddings, and index registered documents in Qdrant. |
 | `GET` | `/api/v1/data/list/{project_id}` | List registered documents for a project with pagination and lifecycle metadata. |
-| `POST` | `/api/v1/data/search/{project_id}` | Return ranked, project-scoped chunks for a natural-language query; this endpoint does not generate an LLM answer. |
+| `POST` | `/api/v1/data/search/{project_id}` | Return ranked, project-scoped chunks for a natural-language query. |
+| `POST` | `/api/v1/data/answer/{project_id}` | Generate a grounded answer from retrieved chunks with source citations; requires `OPENAI_API_KEY`. |
 | `DELETE` | `/api/v1/data/{project_id}/{file_id}` | Delete one registered document's vectors, project-scoped chunks, stored file, and registry record. |
 
 ### Test with Swagger UI
@@ -191,7 +195,7 @@ The API initializes a Qdrant collection at startup. Registered document processi
 
 The initial model setting is `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` (384 dimensions). It is a baseline candidate, not yet validated as the final Arabic/English retrieval model. Its 128-token input limit is enforced before embedding through FastEmbed token counting. If a chunk exceeds the configured limit, processing fails rather than silently indexing truncated text; retry with a smaller `chunk_size`. The default is 256 characters with 32 characters of overlap to reduce the chance of exceeding the model's context window. See [the Stage 2.7 architecture decision](docs/architecture/embedding-and-vector-search.md).
 
-Each processing run writes a new vector generation. The document registry's active generation is switched only after all vectors are stored; previous generations are then cleaned up best-effort. A failed run leaves the document in `failed` state and attempts to remove its incomplete vector generation. The semantic search endpoint is available and revalidates results against MongoDB. Hybrid retrieval, reranking, evaluation on a labeled Arabic/English dataset, and LLM answer generation are not implemented yet.
+Each processing run writes a new vector generation. The document registry's active generation is switched only after all vectors are stored; previous generations are then cleaned up best-effort. A failed run leaves the document in `failed` state and attempts to remove its incomplete vector generation. The semantic search endpoint is available and revalidates results against MongoDB. Optional answer generation uses the OpenAI Responses API with `store=false`, treats retrieved text as untrusted reference data, and validates citation labels against the retrieved sources. Hybrid retrieval, reranking, and evaluation on a labeled Arabic/English dataset are not implemented yet.
 
 ## Technology
 
