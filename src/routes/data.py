@@ -387,6 +387,7 @@ async def search_project_documents(
     try:
         points = await request.app.state.vector_store.search(
             query_vector=query_vector,
+            query_text=search_request.query,
             project_id=str(project.id),
             generation_ids=active_generation_ids,
             limit=search_request.top_k,

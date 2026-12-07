@@ -13,7 +13,9 @@ class VectorStoreError(RuntimeError):
 
 
 class QdrantVectorStore:
-    REQUIRED_PAYLOAD_FIELDS = ("project_id", "file_id", "mongo_chunk_id", "generation_id")
+    REQUIRED_PAYLOAD_FIELDS = (
+        "project_id", "file_id", "mongo_chunk_id", "generation_id", "chunk_text"
+    )
 
     def __init__(
         self,
@@ -77,6 +79,21 @@ class QdrantVectorStore:
                     field_schema=models.PayloadSchemaType.KEYWORD,
                     wait=True,
                 )
+
+            text_index = payload_schema.get("chunk_text")
+            if text_index is not None:
+                if text_index.data_type != models.PayloadSchemaType.TEXT:
+                    raise VectorStoreError("Qdrant chunk_text index must use text type")
+            else:
+                await self.client.create_payload_index(
+                    collection_name=self.collection_name,
+                    field_name="chunk_text",
+                    field_schema=models.TextIndexParams(
+                        type=models.TextIndexType.TEXT,
+                        scoring=True,
+                    ),
+                    wait=True,
+                )
         except VectorStoreError:
             raise
         except Exception as exc:
@@ -138,6 +155,7 @@ class QdrantVectorStore:
         self,
         *,
         query_vector: Sequence[float],
+        query_text: str,
         project_id: str,
         limit: int = 5,
         file_id: str | None = None,
@@ -146,6 +164,8 @@ class QdrantVectorStore:
     ):
         if not project_id:
             raise ValueError("project_id is required for vector search")
+        if not isinstance(query_text, str) or not query_text.strip():
+            raise ValueError("query_text is required for hybrid search")
         if limit < 1 or limit > 100:
             raise ValueError("limit must be between 1 and 100")
         if not generation_id and generation_ids is None:
@@ -179,10 +199,24 @@ class QdrantVectorStore:
             )
 
         try:
+            query_filter = models.Filter(must=conditions)
+            candidate_limit = min(max(limit * 4, 20), 100)
             response = await self.client.query_points(
                 collection_name=self.collection_name,
-                query=self._validate_vector(query_vector),
-                query_filter=models.Filter(must=conditions),
+                prefetch=[
+                    models.Prefetch(
+                        query=self._validate_vector(query_vector),
+                        filter=query_filter,
+                        limit=candidate_limit,
+                    ),
+                    models.Prefetch(
+                        query=models.TextQuery(text=query_text),
+                        using="chunk_text",
+                        filter=query_filter,
+                        limit=candidate_limit,
+                    ),
+                ],
+                query=models.FusionQuery(fusion=models.Fusion.RRF),
                 limit=limit,
                 with_payload=True,
                 with_vectors=False,

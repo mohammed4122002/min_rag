@@ -77,6 +77,7 @@ class DocumentIndexer:
                     "generation_id": generation_id,
                     "chunk_order": chunk.chunk_order,
                     "embedding_model": self.model_name,
+                    "chunk_text": chunk.chunk_text,
                 }
                 for key in ("source_name", "page_number", "char_start", "char_end"):
                     if metadata.get(key) is not None:

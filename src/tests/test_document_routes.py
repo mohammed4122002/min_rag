@@ -438,6 +438,7 @@ async def test_search_route_returns_only_active_project_chunks(route_db):
         }
     ]
     assert vector_store.search_calls[0]["project_id"] == str(project.id)
+    assert vector_store.search_calls[0]["query_text"] == "Where is the answer?"
     assert vector_store.search_calls[0]["generation_ids"] == ["active-generation"]
 
 

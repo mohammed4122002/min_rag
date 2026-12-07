@@ -76,6 +76,7 @@ async def test_indexer_embeds_and_upserts_project_scoped_points():
     assert point["payload"]["file_id"] == "report.pdf"
     assert point["payload"]["mongo_chunk_id"] == str(chunk.id)
     assert point["payload"]["generation_id"] == "generation-1"
+    assert point["payload"]["chunk_text"] == "chunk 1"
     assert point["payload"]["page_number"] == 2
     assert len(point["id"]) == 36
     assert store.deleted_generations == []

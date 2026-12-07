@@ -51,10 +51,15 @@ class FakeQdrantClient:
 
     async def create_payload_index(self, **kwargs):
         self.indexes.append(kwargs)
+        data_type = (
+            models.PayloadSchemaType.TEXT
+            if isinstance(kwargs["field_schema"], models.TextIndexParams)
+            else kwargs["field_schema"]
+        )
         self.payload_schema[kwargs["field_name"]] = type(
             "PayloadIndex",
             (),
-            {"data_type": models.PayloadSchemaType.KEYWORD},
+            {"data_type": data_type},
         )()
 
     async def upsert(self, **kwargs):
@@ -89,6 +94,7 @@ def make_point(point_id="00000000-0000-0000-0000-000000000001"):
             "file_id": "report.pdf",
             "mongo_chunk_id": "65f000000000000000000001",
             "generation_id": "generation-1",
+            "chunk_text": "This is the source text for BM25.",
         },
     }
 
@@ -105,8 +111,10 @@ async def test_ensure_collection_creates_vector_schema_and_payload_indexes():
     assert vector_config.size == 3
     assert vector_config.distance == models.Distance.COSINE
     assert {item["field_name"] for item in client.indexes} == {
-        "project_id", "file_id", "generation_id"
+        "project_id", "file_id", "generation_id", "chunk_text"
     }
+    text_index = next(item for item in client.indexes if item["field_name"] == "chunk_text")
+    assert text_index["field_schema"].scoring is True
 
 
 @pytest.mark.asyncio
@@ -117,7 +125,7 @@ async def test_ensure_collection_does_not_recreate_existing_collection():
     await store.ensure_collection()
 
     assert client.created == []
-    assert len(client.indexes) == 3
+    assert len(client.indexes) == 4
 
 
 @pytest.mark.asyncio
@@ -155,16 +163,26 @@ async def test_search_always_filters_by_project_and_can_filter_generation():
 
     await store.search(
         query_vector=[0.1, 0.2, 0.3],
+        query_text="find this phrase",
         project_id="projectA",
         generation_id="generation-1",
     )
 
-    query_filter = client.queries[0]["query_filter"]
-    conditions = {condition.key: condition.match.value for condition in query_filter.must}
-    assert conditions == {
+    query = client.queries[0]
+    assert query["query"].fusion == models.Fusion.RRF
+    assert len(query["prefetch"]) == 2
+    dense_filter = query["prefetch"][0].filter
+    lexical_prefetch = query["prefetch"][1]
+    lexical_filter = lexical_prefetch.filter
+    dense_conditions = {item.key: item.match.value for item in dense_filter.must}
+    lexical_conditions = {item.key: item.match.value for item in lexical_filter.must}
+    assert dense_conditions == {
         "project_id": "projectA",
         "generation_id": "generation-1",
     }
+    assert lexical_conditions == dense_conditions
+    assert lexical_prefetch.using == "chunk_text"
+    assert lexical_prefetch.query.text == "find this phrase"
 
 
 @pytest.mark.asyncio
@@ -172,7 +190,7 @@ async def test_search_requires_project_scope():
     store = make_store(FakeQdrantClient())
 
     with pytest.raises(ValueError, match="project_id is required"):
-        await store.search(query_vector=[0.1, 0.2, 0.3], project_id="")
+        await store.search(query_vector=[0.1, 0.2, 0.3], query_text="q", project_id="")
 
 
 @pytest.mark.asyncio
@@ -234,7 +252,7 @@ async def test_ensure_collection_is_idempotent_for_existing_payload_indexes():
     first_index_count = len(client.indexes)
     await store.ensure_collection()
 
-    assert first_index_count == 3
+    assert first_index_count == 4
     assert len(client.indexes) == first_index_count
 
 
@@ -246,11 +264,12 @@ async def test_search_can_filter_to_active_generation_ids():
 
     await store.search(
         query_vector=[0.1, 0.2, 0.3],
+        query_text="query text",
         project_id="projectA",
         generation_ids=["generation-1", "generation-2"],
     )
 
-    conditions = client.queries[0]["query_filter"].must
+    conditions = client.queries[0]["prefetch"][0].filter.must
     generation_condition = next(item for item in conditions if item.key == "generation_id")
     assert generation_condition.match.any == ["generation-1", "generation-2"]
 
@@ -262,6 +281,7 @@ async def test_search_returns_empty_without_querying_when_no_active_generations(
 
     results = await store.search(
         query_vector=[0.1, 0.2, 0.3],
+        query_text="query text",
         project_id="projectA",
         generation_ids=[],
     )
@@ -278,5 +298,20 @@ async def test_search_requires_generation_filter():
     with pytest.raises(ValueError, match="generation filter is required"):
         await store.search(
             query_vector=[0.1, 0.2, 0.3],
+            query_text="query text",
             project_id="projectA",
+        )
+
+
+
+@pytest.mark.asyncio
+async def test_hybrid_search_requires_non_empty_query_text():
+    store = make_store(FakeQdrantClient())
+
+    with pytest.raises(ValueError, match="query_text is required"):
+        await store.search(
+            query_vector=[0.1, 0.2, 0.3],
+            query_text=" ",
+            project_id="projectA",
+            generation_ids=["generation-1"],
         )
