@@ -67,7 +67,14 @@ async def rotate_project_key(
 
     new_key = generate_project_api_key()
     api_key_hash, api_key_prefix = _new_key_record(project_id, new_key)
-    await model.update_api_key(project_id, api_key_hash, api_key_prefix)
+    updated = await model.update_api_key(
+        project_id,
+        api_key_hash,
+        api_key_prefix,
+        expected_hash=project.api_key_hash,
+    )
+    if not updated:
+        raise HTTPException(status_code=409, detail="Project key changed concurrently; retry with the current key")
     return {
         "project_id": project_id,
         "api_key": new_key,
@@ -103,7 +110,14 @@ async def issue_key_for_legacy_project(
 
     new_key = generate_project_api_key()
     api_key_hash, api_key_prefix = _new_key_record(project_id, new_key)
-    await model.update_api_key(project_id, api_key_hash, api_key_prefix)
+    updated = await model.update_api_key(
+        project_id,
+        api_key_hash,
+        api_key_prefix,
+        expected_hash=None,
+    )
+    if not updated:
+        raise HTTPException(status_code=409, detail="A project key was issued concurrently")
     return {
         "project_id": project_id,
         "api_key": new_key,

@@ -33,9 +33,17 @@ class ProjectModel(BaseDateModel):
         project_id: str,
         api_key_hash: str,
         api_key_prefix: str,
+        *,
+        expected_hash: str | None = None,
     ) -> bool:
+        query = {"project_id": project_id}
+        if expected_hash is None:
+            query["api_key_hash"] = {"$in": [None]}
+        else:
+            query["api_key_hash"] = expected_hash
+
         result = await self.collection.update_one(
-            {"project_id": project_id},
+            query,
             {
                 "$set": {
                     "api_key_hash": api_key_hash,
