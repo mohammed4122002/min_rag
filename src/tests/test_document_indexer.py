@@ -7,7 +7,7 @@ from services.document_indexer import DocumentIndexer, DocumentIndexingError
 
 class FakeEmbeddingProvider:
     def __init__(self, vectors=None, error=None):
-        self.vectors = vectors or [[0.1, 0.2, 0.3]]
+        self.vectors = [[0.1, 0.2, 0.3]] if vectors is None else vectors
         self.error = error
         self.calls = []
 
@@ -51,7 +51,8 @@ def make_chunk(chunk_id=None, order=1, file_id="report.pdf", project_id=None):
 
 @pytest.mark.asyncio
 async def test_indexer_embeds_and_upserts_project_scoped_points():
-    chunk = make_chunk()
+    project_id = ObjectId()
+    chunk = make_chunk(project_id=project_id)
     provider = FakeEmbeddingProvider(vectors=[[0.1, 0.2, 0.3]])
     store = FakeVectorStore()
     indexer = DocumentIndexer(
@@ -62,7 +63,7 @@ async def test_indexer_embeds_and_upserts_project_scoped_points():
     )
 
     count = await indexer.index_chunks(
-        project_id="project-object-id",
+        project_id=str(project_id),
         file_id="report.pdf",
         generation_id="generation-1",
         chunks=[chunk],
@@ -82,7 +83,8 @@ async def test_indexer_embeds_and_upserts_project_scoped_points():
 
 @pytest.mark.asyncio
 async def test_indexer_splits_upserts_into_batches():
-    chunks = [make_chunk(order=index) for index in range(1, 4)]
+    project_id = ObjectId()
+    chunks = [make_chunk(order=index, project_id=project_id) for index in range(1, 4)]
     provider = FakeEmbeddingProvider(
         vectors=[[0.1, 0.2, 0.3], [0.2, 0.3, 0.4], [0.3, 0.4, 0.5]]
     )
@@ -105,7 +107,7 @@ async def test_indexer_splits_upserts_into_batches():
     )
 
     assert await indexer.index_chunks(
-        project_id="project-a",
+        project_id=str(project_id),
         file_id="report.pdf",
         generation_id="generation-2",
         chunks=chunks,
@@ -148,7 +150,8 @@ async def test_indexer_rejects_empty_and_unpersisted_chunks():
 
 @pytest.mark.asyncio
 async def test_indexer_cleans_partial_generation_when_upsert_fails():
-    chunk = make_chunk()
+    project_id = ObjectId()
+    chunk = make_chunk(project_id=project_id)
     store = FakeVectorStore(fail_on_upsert=True)
     indexer = DocumentIndexer(
         embedding_provider=FakeEmbeddingProvider(),
@@ -158,7 +161,7 @@ async def test_indexer_cleans_partial_generation_when_upsert_fails():
 
     with pytest.raises(DocumentIndexingError, match="indexing failed"):
         await indexer.index_chunks(
-            project_id="project-a",
+            project_id=str(project_id),
             file_id="report.pdf",
             generation_id="generation-failed",
             chunks=[chunk],
@@ -166,7 +169,7 @@ async def test_indexer_cleans_partial_generation_when_upsert_fails():
 
     assert store.deleted_generations == [
         {
-            "project_id": "project-a",
+            "project_id": str(project_id),
             "file_id": "report.pdf",
             "generation_id": "generation-failed",
         }
@@ -175,7 +178,8 @@ async def test_indexer_cleans_partial_generation_when_upsert_fails():
 
 @pytest.mark.asyncio
 async def test_indexer_cleans_generation_when_embedding_count_is_wrong():
-    chunk = make_chunk()
+    project_id = ObjectId()
+    chunk = make_chunk(project_id=project_id)
     store = FakeVectorStore()
     indexer = DocumentIndexer(
         embedding_provider=FakeEmbeddingProvider(vectors=[]),
@@ -185,7 +189,7 @@ async def test_indexer_cleans_generation_when_embedding_count_is_wrong():
 
     with pytest.raises(DocumentIndexingError, match="count mismatch"):
         await indexer.index_chunks(
-            project_id="project-a",
+            project_id=str(project_id),
             file_id="report.pdf",
             generation_id="generation-failed",
             chunks=[chunk],

@@ -51,7 +51,7 @@ class DocumentIndexer:
             raise ValueError("Every chunk must be persisted before indexing")
         if any(
             chunk.chunk_metadata.get("file_id") != file_id
-            or chunk.chunk_project_id is None
+            or str(chunk.chunk_project_id) != project_id
             for chunk in chunks
         ):
             raise ValueError("All chunks must belong to the supplied file and project")
