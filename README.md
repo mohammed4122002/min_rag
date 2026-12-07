@@ -94,7 +94,7 @@ The application reads these settings from `src/.env`:
 | `OPENAI_MAX_OUTPUT_TOKENS` | Maximum generated answer tokens. |
 | `AUTH_REQUIRED` | Requires X-Project-Key on data endpoints; defaults to true. |
 | `PROJECT_ADMIN_KEY` | Optional admin secret used only to issue keys for legacy projects without a key. |
-| `AUTH_ATTEMPTS_PER_IP` | Failed/missing project-key requests allowed per client IP per window; default 120. |
+| `REQUESTS_PER_IP` | Failed/missing project-key requests allowed per client IP per window; default 120. |
 | `RATE_LIMIT_REQUESTS` | Data requests allowed per project per fixed window; default 60. |
 | `RATE_LIMIT_WINDOW_SECONDS` | Project rate-limit window in seconds; default 60. |
 | `PROJECT_CREATE_REQUESTS` | Project creations allowed per client IP per window; default 5. |
@@ -221,7 +221,7 @@ Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:8000/api/v1/data/list/demoP
 
 Rotate a key with the current X-Project-Key header. The previous key becomes invalid immediately. For a legacy project that has no key, configure a strong PROJECT_ADMIN_KEY in the environment and call the issue-key endpoint with the X-Project-Admin-Key header. Never commit either secret.
 
-Set AUTH_REQUIRED=false only for isolated local development. Keep it true in any shared or deployed environment. Project keys provide project-level access control, not user accounts or membership management. Data requests use a MongoDB-backed fixed-window limit (60 requests per 60 seconds by default); failed/missing-key attempts are limited to 120 per client IP per window; project creation is limited to 5 requests per hour per client IP. Exceeding a limit returns HTTP 429 with Retry-After. User identity, membership, and plan-based quotas remain future security work.
+Set AUTH_REQUIRED=false only for isolated local development. Keep it true in any shared or deployed environment. Project keys provide project-level access control, not user accounts or membership management. Data requests use a MongoDB-backed fixed-window limit (60 requests per 60 seconds by default); all data requests are also limited to 120 per client IP per window; project creation is limited to 5 requests per hour per client IP. Exceeding a limit returns HTTP 429 with Retry-After. User identity, membership, and plan-based quotas remain future security work.
 
 ## Retrieval evaluation
 

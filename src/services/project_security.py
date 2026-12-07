@@ -51,7 +51,7 @@ async def require_project_access(
         await _check_limit(
             request,
             f"auth-ip:{client_host}",
-            limit=settings.AUTH_ATTEMPTS_PER_IP,
+            limit=settings.REQUESTS_PER_IP,
             window_seconds=settings.RATE_LIMIT_WINDOW_SECONDS,
         )
         project = await project_model.get_by_project_id(project_id)

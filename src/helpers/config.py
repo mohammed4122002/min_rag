@@ -12,7 +12,7 @@ class Settings(BaseSettings):
     APP_VERSION: str
     AUTH_REQUIRED: bool = True
     PROJECT_ADMIN_KEY: str | None = None
-    AUTH_ATTEMPTS_PER_IP: int = Field(default=120, gt=0)
+    REQUESTS_PER_IP: int = Field(default=120, gt=0)
     RATE_LIMIT_REQUESTS: int = Field(default=60, gt=0)
     RATE_LIMIT_WINDOW_SECONDS: int = Field(default=60, gt=0)
     PROJECT_CREATE_REQUESTS: int = Field(default=5, gt=0)
