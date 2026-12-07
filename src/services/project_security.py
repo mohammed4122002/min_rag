@@ -24,6 +24,21 @@ def verify_project_api_key(api_key: str, stored_hash: str | None) -> bool:
     return hmac.compare_digest(hash_project_api_key(api_key), stored_hash)
 
 
+async def _check_limit(request: Request, subject: str, *, limit: int, window_seconds: int):
+    try:
+        await request.app.state.rate_limiter.check(
+            subject,
+            limit=limit,
+            window_seconds=window_seconds,
+        )
+    except RateLimitExceeded as exc:
+        raise HTTPException(
+            status_code=429,
+            detail="Request rate limit exceeded",
+            headers={"Retry-After": str(exc.retry_after)},
+        ) from exc
+
+
 async def require_project_access(
     request: Request,
     project_id: str = Path(..., min_length=1, max_length=64, pattern="^[A-Za-z0-9]+$"),
@@ -32,6 +47,13 @@ async def require_project_access(
     settings = request.app.state.settings
     project_model = ProjectModel(request.app.state.db_client)
     if settings.AUTH_REQUIRED:
+        client_host = getattr(getattr(request, "client", None), "host", "unknown")
+        await _check_limit(
+            request,
+            f"auth-ip:{client_host}",
+            limit=settings.AUTH_ATTEMPTS_PER_IP,
+            window_seconds=settings.RATE_LIMIT_WINDOW_SECONDS,
+        )
         project = await project_model.get_by_project_id(project_id)
         if project is None:
             raise HTTPException(status_code=404, detail="Project not found")
@@ -42,16 +64,10 @@ async def require_project_access(
     else:
         project = await project_model.get_project_or_create_one(project_id)
 
-    try:
-        await request.app.state.rate_limiter.check(
-            f"project:{project.id}",
-            limit=settings.RATE_LIMIT_REQUESTS,
-            window_seconds=settings.RATE_LIMIT_WINDOW_SECONDS,
-        )
-    except RateLimitExceeded as exc:
-        raise HTTPException(
-            status_code=429,
-            detail="Project request rate limit exceeded",
-            headers={"Retry-After": str(exc.retry_after)},
-        ) from exc
+    await _check_limit(
+        request,
+        f"project:{project.id}",
+        limit=settings.RATE_LIMIT_REQUESTS,
+        window_seconds=settings.RATE_LIMIT_WINDOW_SECONDS,
+    )
     return project
