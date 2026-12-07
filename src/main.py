@@ -9,6 +9,7 @@ from models.DocumentModel import DocumentModel
 from models.ProjectModel import ProjectModel
 from services.embedding_provider import FastEmbedProvider
 from services.llm_provider import OpenAIResponsesProvider
+from services.rate_limiter import MongoRateLimiter
 from services.vector_store import QdrantVectorStore
 from routes import base, data, projects
 
@@ -27,6 +28,8 @@ async def lifespan(app: FastAPI):
         await ProjectModel(app.state.db_client).init_collection()
         await ChunkModel(app.state.db_client).init_collection()
         await DocumentModel(app.state.db_client).init_collection()
+        app.state.rate_limiter = MongoRateLimiter(app.state.db_client)
+        await app.state.rate_limiter.init_collection()
 
         vector_store = QdrantVectorStore(
             url=settings.QDRANT_URL,

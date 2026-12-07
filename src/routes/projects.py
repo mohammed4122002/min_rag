@@ -8,6 +8,7 @@ from pymongo.errors import DuplicateKeyError
 
 from models.ProjectModel import ProjectModel
 from models.db_schemes import Project
+from services.rate_limiter import RateLimitExceeded
 from services.project_security import (
     generate_project_api_key,
     hash_project_api_key,
@@ -29,6 +30,21 @@ def _new_key_record(project_id: str, api_key: str) -> tuple[str, str]:
 
 @project_router.post("", status_code=status.HTTP_201_CREATED)
 async def create_project(request: Request, body: ProjectCreateRequest):
+    settings = request.app.state.settings
+    client_host = getattr(getattr(request, "client", None), "host", "unknown")
+    try:
+        await request.app.state.rate_limiter.check(
+            f"project-create:{client_host}",
+            limit=settings.PROJECT_CREATE_REQUESTS,
+            window_seconds=settings.PROJECT_CREATE_WINDOW_SECONDS,
+        )
+    except RateLimitExceeded as exc:
+        raise HTTPException(
+            status_code=429,
+            detail="Project creation rate limit exceeded",
+            headers={"Retry-After": str(exc.retry_after)},
+        ) from exc
+
     model = ProjectModel(request.app.state.db_client)
     api_key = generate_project_api_key()
     api_key_hash, api_key_prefix = _new_key_record(body.project_id, api_key)

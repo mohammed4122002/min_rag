@@ -12,6 +12,10 @@ class Settings(BaseSettings):
     APP_VERSION: str
     AUTH_REQUIRED: bool = True
     PROJECT_ADMIN_KEY: str | None = None
+    RATE_LIMIT_REQUESTS: int = Field(default=60, gt=0)
+    RATE_LIMIT_WINDOW_SECONDS: int = Field(default=60, gt=0)
+    PROJECT_CREATE_REQUESTS: int = Field(default=5, gt=0)
+    PROJECT_CREATE_WINDOW_SECONDS: int = Field(default=3600, gt=0)
 
     OPENAI_API_KEY: str | None = None
     OPENAI_MODEL: str = "gpt-6.2-sol"
