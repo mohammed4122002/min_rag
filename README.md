@@ -90,6 +90,8 @@ The application reads these settings from `src/.env`:
 
 For a secured or remote MongoDB deployment, configure authentication and network access separately; do not reuse the unauthenticated local-development URI.
 
+> **Security limitation:** The API does not yet implement user authentication or project ownership authorization. A `project_id` is a namespace, not a secret or access-control mechanism. Project-scoped database filters prevent cross-project mistakes inside the data layer, but they do not prove that a caller owns a project. Do not expose upload, list, process, or delete endpoints to the public internet until authentication, authorization, and rate limiting are implemented.
+
 ## API endpoints
 
 | Method | Endpoint | Description |
