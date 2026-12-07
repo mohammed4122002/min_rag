@@ -15,6 +15,9 @@ A lightweight **FastAPI document-ingestion API** for Retrieval-Augmented Generat
 - LangChain text splitting with source metadata.
 - MongoDB storage for projects and text chunks.
 - MongoDB indexes initialized when the API starts.
+- Persistent project-scoped document registry with SHA-256 upload checksums and lifecycle status.
+- Paginated document listing and safe project-scoped document deletion.
+- Processing/deletion lifecycle claims to reject conflicting operations on the same registered document.
 - File-scoped chunk replacement when reprocessing a document.
 
 ## Requirements
@@ -93,7 +96,9 @@ For a secured or remote MongoDB deployment, configure authentication and network
 | --- | --- | --- |
 | `GET` | `/api/v1/` | Return the configured application name and version. |
 | `POST` | `/api/v1/data/upload/{project_id}` | Validate and upload a PDF or TXT document. |
-| `POST` | `/api/v1/data/process/{project_id}` | Load the uploaded document, split it into chunks, and store them in MongoDB. |
+| `POST` | `/api/v1/data/process/{project_id}` | Extract, clean, split, and store a document's chunks. |
+| `GET` | `/api/v1/data/list/{project_id}` | List registered documents for a project with pagination and lifecycle metadata. |
+| `DELETE` | `/api/v1/data/{project_id}/{file_id}` | Delete one registered document, its project-scoped chunks, and its stored file. |
 
 ### Test with Swagger UI
 
@@ -117,7 +122,11 @@ When `do_reset` is `true`, the API replaces only the chunks belonging to the spe
 
 This is a staged replacement, not a MongoDB multi-document transaction. A process or machine crash between staging and cleanup can leave both old and new generations. Also, MongoDB `delete_many` is not atomic across all matching documents, so an error during the deletion step can leave the previous generation partially deleted. Concurrent reprocessing of the same file is not yet serialized. For strict production guarantees, the next design step should use a replica-set transaction or an explicit active-generation pointer, plus a per-file processing lock.
 
-When `do_reset` is `false`, processing appends chunks and repeated requests can create duplicates.
+Registered documents move through `uploaded`, `processing`, `processed`, and `failed` states; `deleting` is used while a delete operation is active. A document cannot be claimed for deletion while it is processing, and a second processing request is rejected while processing or deleting is active. Documents uploaded before the registry was introduced remain processable, but they do not appear in the registry listing and cannot use the registry-backed delete endpoint.
+
+Deletion is deliberately scoped by both project and file ID. It removes the matching chunks, then the stored file, and finally the registry record. These operations span MongoDB and the local filesystem and are not a single transaction. If a step fails, the registry record is retained with a failure status so the operation can be investigated and retried; already completed deletion steps are designed to be repeatable.
+
+When `do_reset` is `false`, processing appends chunks and repeated requests can create duplicates. Registered-document processing requests are serialized by a conditional lifecycle claim, but appending is still an explicit opt-in behavior.
 
 ## Test with PowerShell
 
