@@ -11,6 +11,9 @@ class FakeEmbeddingModel:
         self.document_calls = []
         self.query_calls = []
 
+    def token_count(self, text):
+        return len(text.split())
+
     def passage_embed(self, texts, batch_size=64):
         self.document_calls.append((texts, batch_size))
         if self.error:
@@ -96,3 +99,17 @@ def test_model_failures_are_wrapped():
 
     with pytest.raises(EmbeddingError, match="Document embedding"):
         provider.embed_documents(["text"])
+
+
+
+def test_provider_rejects_text_exceeding_model_token_limit():
+    model = FakeEmbeddingModel()
+    provider = FastEmbedProvider(
+        "test-model",
+        3,
+        max_input_tokens=2,
+        model_factory=lambda **kwargs: model,
+    )
+
+    with pytest.raises(EmbeddingError, match="Reduce chunk size"):
+        provider.embed_documents(["one two three"])

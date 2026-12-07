@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     EMBEDDING_MODEL: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
     EMBEDDING_DIMENSIONS: int = Field(default=384, gt=0)
     EMBEDDING_BATCH_SIZE: int = Field(default=64, gt=0)
+    EMBEDDING_MAX_TOKENS: int = Field(default=128, gt=0)
     QDRANT_URL: str = "http://127.0.0.1:6333"
     QDRANT_API_KEY: str | None = None
     QDRANT_COLLECTION_NAME: str = "document_chunks_v1"

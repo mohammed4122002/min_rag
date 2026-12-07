@@ -25,6 +25,7 @@ class FastEmbedProvider:
         model_name: str,
         expected_dimensions: int,
         batch_size: int = 64,
+        max_input_tokens: int = 128,
         model_factory: Callable[..., object] | None = None,
     ):
         if not model_name.strip():
@@ -33,10 +34,13 @@ class FastEmbedProvider:
             raise ValueError("expected_dimensions must be positive")
         if batch_size < 1:
             raise ValueError("batch_size must be positive")
+        if max_input_tokens < 1:
+            raise ValueError("max_input_tokens must be positive")
 
         self.model_name = model_name
         self.expected_dimensions = expected_dimensions
         self.batch_size = batch_size
+        self.max_input_tokens = max_input_tokens
         self._model_factory = model_factory
         self._model = None
 
@@ -85,6 +89,20 @@ class FastEmbedProvider:
             )
         return result
 
+    def _validate_token_lengths(self, model, texts: Sequence[str]) -> None:
+        try:
+            for text in texts:
+                token_count = model.token_count(text)
+                if token_count > self.max_input_tokens:
+                    raise EmbeddingError(
+                        f"Input has {token_count} tokens; model limit is "
+                        f"{self.max_input_tokens}. Reduce chunk size before indexing."
+                    )
+        except EmbeddingError:
+            raise
+        except Exception as exc:
+            raise EmbeddingError("Could not validate embedding input token length") from exc
+
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
         if not texts:
             return []
@@ -92,7 +110,9 @@ class FastEmbedProvider:
             raise ValueError("texts must contain only non-empty strings")
 
         try:
-            vectors = self._get_model().passage_embed(
+            model = self._get_model()
+            self._validate_token_lengths(model, texts)
+            vectors = model.passage_embed(
                 list(texts),
                 batch_size=self.batch_size,
             )
@@ -107,7 +127,9 @@ class FastEmbedProvider:
             raise ValueError("query text must not be empty")
 
         try:
-            vectors = self._get_model().query_embed([text], batch_size=1)
+            model = self._get_model()
+            self._validate_token_lengths(model, [text])
+            vectors = model.query_embed([text], batch_size=1)
             return self._validated_vectors(vectors, 1)[0]
         except EmbeddingError:
             raise
