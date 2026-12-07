@@ -58,6 +58,7 @@ def make_request(database, *, auth_required=True, admin_key=None, rate_limiter=N
         settings=SimpleNamespace(
             AUTH_REQUIRED=auth_required,
             PROJECT_ADMIN_KEY=admin_key,
+            AUTH_ATTEMPTS_PER_IP=120,
             RATE_LIMIT_REQUESTS=60,
             RATE_LIMIT_WINDOW_SECONDS=60,
             PROJECT_CREATE_REQUESTS=5,
@@ -247,3 +248,20 @@ async def test_project_creation_is_rate_limited(project_db):
 
     assert error.value.status_code == 429
     assert error.value.headers["Retry-After"] == "3600"
+
+
+
+@pytest.mark.asyncio
+async def test_auth_attempts_are_rate_limited_before_key_validation(project_db):
+    from services.rate_limiter import RateLimitExceeded
+
+    request = make_request(
+        project_db,
+        rate_limiter=FakeRateLimiter(error=RateLimitExceeded(22)),
+    )
+
+    with pytest.raises(HTTPException) as error:
+        await require_project_access(request, "unknownProject", None)
+
+    assert error.value.status_code == 429
+    assert error.value.headers["Retry-After"] == "22"
