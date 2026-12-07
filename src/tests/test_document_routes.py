@@ -205,6 +205,14 @@ async def test_process_route_indexes_chunks_and_activates_generation(
     project = await ProjectModel(route_db).get_project_or_create_one("projectA")
     document_model = DocumentModel(route_db)
     await document_model.create_document(make_document(project, "report.txt"))
+    await document_model.mark_processed_with_vectors(
+        project.id,
+        "report.txt",
+        chunk_count=1,
+        generation_id="previous-generation",
+        embedding_model="previous-model",
+        vector_count=1,
+    )
 
     monkeypatch.setattr(
         ProjectController,
@@ -250,6 +258,11 @@ async def test_process_route_indexes_chunks_and_activates_generation(
     assert document.embedding_model == "test-model"
     assert vector_store.points[0]["payload"]["project_id"] == str(project.id)
     assert vector_store.points[0]["payload"]["mongo_chunk_id"]
+    assert {
+        "project_id": str(project.id),
+        "file_id": "report.txt",
+        "generation_id": "previous-generation",
+    } in vector_store.deleted_generations
 
 
 @pytest.mark.asyncio
@@ -291,8 +304,15 @@ async def test_process_route_marks_document_failed_when_vector_indexing_fails(
     document = await document_model.get_by_file_id(project.id, "report.txt")
     assert error.value.status_code == 503
     assert document.status == DocumentStatus.FAILED
-    assert document.active_generation_id is None
-    assert vector_store.deleted_generations
+    assert document.active_generation_id == "previous-generation"
+    assert any(
+        item["generation_id"] != "previous-generation"
+        for item in vector_store.deleted_generations
+    )
+    assert not any(
+        item["generation_id"] == "previous-generation"
+        for item in vector_store.deleted_generations
+    )
 
 
 @pytest.mark.asyncio
