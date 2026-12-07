@@ -32,6 +32,9 @@ class Document(BaseModel):
     sha256: str = Field(..., min_length=64, max_length=64)
     status: DocumentStatus = DocumentStatus.UPLOADED
     chunk_count: int = Field(default=0, ge=0)
+    active_generation_id: Optional[str] = None
+    embedding_model: Optional[str] = None
+    vector_count: int = Field(default=0, ge=0)
     last_error: Optional[str] = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

@@ -62,6 +62,21 @@ class ChunkModel(BaseDateModel):
 
         return inserted_count
 
+    async def get_chunks_by_file_id(self, project_id: ObjectId, file_id: str):
+        cursor = (
+            self.collection.find(
+                {
+                    "chunk_project_id": project_id,
+                    "chunk_metadata.file_id": file_id,
+                }
+            )
+            .sort([("chunk_order", 1), ("_id", 1)])
+        )
+        return [
+            DataChunk.model_validate(record)
+            async for record in cursor
+        ]
+
     async def delete_chunks_by_project_id(self, project_id: ObjectId):
         result = await self.collection.delete_many({"chunk_project_id": project_id})
         return result.deleted_count

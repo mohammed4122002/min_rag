@@ -188,3 +188,22 @@ async def test_legacy_unique_project_index_is_removed(mongo_model):
     assert await mongo_model.collection.count_documents(
         {"chunk_project_id": project_id}
     ) == 2
+
+
+
+@pytest.mark.asyncio
+async def test_get_chunks_by_file_id_is_project_and_file_scoped(mongo_model):
+    project_a = ObjectId()
+    project_b = ObjectId()
+    await mongo_model.insert_many_chunks(
+        make_chunks(project_a, "target.pdf", 2, "target-a")
+        + make_chunks(project_a, "other.pdf", 1, "other")
+        + make_chunks(project_b, "target.pdf", 1, "target-b")
+    )
+
+    chunks = await mongo_model.get_chunks_by_file_id(project_a, "target.pdf")
+
+    assert len(chunks) == 2
+    assert [chunk.chunk_order for chunk in chunks] == [1, 2]
+    assert all(chunk.chunk_project_id == project_a for chunk in chunks)
+    assert all(chunk.chunk_metadata["file_id"] == "target.pdf" for chunk in chunks)

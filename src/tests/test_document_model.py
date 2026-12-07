@@ -121,6 +121,9 @@ def test_document_defaults_and_validation():
 
     assert document.status == DocumentStatus.UPLOADED
     assert document.chunk_count == 0
+    assert document.active_generation_id is None
+    assert document.embedding_model is None
+    assert document.vector_count == 0
     assert document.created_at.tzinfo == timezone.utc
     assert document.updated_at.tzinfo == timezone.utc
 
@@ -151,3 +154,28 @@ async def test_claim_status_blocks_conflicting_lifecycle_states(document_model):
     assert claimed is True
     assert blocked_delete is False
     assert loaded.status == DocumentStatus.PROCESSING
+
+
+
+@pytest.mark.asyncio
+async def test_mark_processed_with_vectors_persists_active_generation(document_model):
+    project_id = ObjectId()
+    await document_model.create_document(make_document(project_id, "projectA"))
+
+    updated = await document_model.mark_processed_with_vectors(
+        project_id,
+        "file.pdf",
+        chunk_count=4,
+        generation_id="generation-1",
+        embedding_model="test-model",
+        vector_count=4,
+    )
+    loaded = await document_model.get_by_file_id(project_id, "file.pdf")
+
+    assert updated is True
+    assert loaded.status == DocumentStatus.PROCESSED
+    assert loaded.chunk_count == 4
+    assert loaded.active_generation_id == "generation-1"
+    assert loaded.embedding_model == "test-model"
+    assert loaded.vector_count == 4
+    assert loaded.last_error is None

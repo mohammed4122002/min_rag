@@ -80,6 +80,37 @@ class DocumentModel(BaseDateModel):
         )
         return result.matched_count == 1
 
+    async def mark_processed_with_vectors(
+        self,
+        project_id: ObjectId,
+        file_id: str,
+        *,
+        chunk_count: int,
+        generation_id: str,
+        embedding_model: str,
+        vector_count: int,
+    ) -> bool:
+        if chunk_count < 0 or vector_count < 0:
+            raise ValueError("chunk_count and vector_count must be non-negative")
+        if not generation_id or not embedding_model:
+            raise ValueError("generation_id and embedding_model are required")
+
+        result = await self.collection.update_one(
+            {"project_id": project_id, "file_id": file_id},
+            {
+                "$set": {
+                    "status": "processed",
+                    "chunk_count": chunk_count,
+                    "active_generation_id": generation_id,
+                    "embedding_model": embedding_model,
+                    "vector_count": vector_count,
+                    "last_error": None,
+                    "updated_at": datetime.now(timezone.utc),
+                }
+            },
+        )
+        return result.matched_count == 1
+
     async def list_by_project(
         self,
         project_id: ObjectId,
