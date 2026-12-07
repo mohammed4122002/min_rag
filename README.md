@@ -123,6 +123,8 @@ For a secured or remote MongoDB deployment, configure authentication and network
 | `GET` | `/api/v1/` | Return the configured application name and version. |
 | `POST` | `/api/v1/data/upload/{project_id}` | Validate and upload a PDF or TXT document. |
 | `POST` | `/api/v1/data/process/{project_id}` | Extract, clean, split, persist chunks, generate embeddings, and index registered documents in Qdrant. |
+| `GET` | `/health/live` | Liveness probe; confirms the API process is responding. |
+| `GET` | `/health/ready` | Readiness probe; checks MongoDB and Qdrant. OpenAI is optional. |
 | `POST` | `/api/v1/projects` | Create a project and return its project API key once. |
 | `POST` | `/api/v1/projects/{project_id}/rotate-key` | Rotate a project's API key; requires its current key. |
 | `POST` | `/api/v1/projects/{project_id}/issue-key` | Issue a key for a legacy project; requires PROJECT_ADMIN_KEY. |
@@ -200,6 +202,14 @@ Run the tests locally from the `src` directory after configuring `MONGODB_URL` a
 ```
 
 Document extraction unit tests cover UTF-8 text, PDF page metadata, unsupported extensions, missing files, empty extraction results, and loader failures.
+
+## Health checks and request tracing
+
+- GET /health/live is a lightweight liveness probe.
+- GET /health/ready checks MongoDB and the configured Qdrant collection; it returns HTTP 503 if either required dependency is unavailable. OpenAI is optional and does not make the API unready.
+- Every HTTP response includes an X-Request-ID header. Completion logs include request ID, method, path, status, and duration; request bodies and API-key headers are not logged.
+
+Use /health/ready as the container or deployment readiness probe and /health/live as the liveness probe.
 
 ## Project API keys
 
