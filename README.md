@@ -2,7 +2,7 @@
 
 A lightweight **FastAPI document-ingestion API** for Retrieval-Augmented Generation (RAG) workflows. Upload PDF and text files, organize them by project, extract their text, split it into chunks, and store project/chunk records in MongoDB.
 
-> **Project status:** Registered document processing now includes local embedding generation and generation-aware Qdrant indexing. Semantic retrieval endpoints, grounded LLM answers, hybrid search/reranking, and user authentication are still under development.
+> **Project status:** Registered document processing includes local embedding generation and generation-aware Qdrant indexing, and a project-scoped semantic chunk-search endpoint is available. Grounded LLM answers, hybrid search/reranking, and user authentication are still under development.
 
 ## Features
 
@@ -23,6 +23,7 @@ A lightweight **FastAPI document-ingestion API** for Retrieval-Augmented Generat
 - Automatic embedding and Qdrant indexing for registered documents after chunk persistence.
 - Generation-aware vector point IDs and active-generation tracking to avoid exposing partial re-indexing results.
 - Project-scoped Qdrant deletion before MongoDB chunk/file deletion.
+- Semantic chunk search with active-generation filtering and MongoDB ownership revalidation.
 
 ## Requirements
 
@@ -111,6 +112,7 @@ For a secured or remote MongoDB deployment, configure authentication and network
 | `POST` | `/api/v1/data/upload/{project_id}` | Validate and upload a PDF or TXT document. |
 | `POST` | `/api/v1/data/process/{project_id}` | Extract, clean, split, persist chunks, generate embeddings, and index registered documents in Qdrant. |
 | `GET` | `/api/v1/data/list/{project_id}` | List registered documents for a project with pagination and lifecycle metadata. |
+| `POST` | `/api/v1/data/search/{project_id}` | Return ranked, project-scoped chunks for a natural-language query; this endpoint does not generate an LLM answer. |
 | `DELETE` | `/api/v1/data/{project_id}/{file_id}` | Delete one registered document's vectors, project-scoped chunks, stored file, and registry record. |
 
 ### Test with Swagger UI
@@ -130,6 +132,17 @@ For a secured or remote MongoDB deployment, configure authentication and network
      "do_reset": true
    }
    ```
+
+7. Expand `POST /api/v1/data/search/{project_id}` and submit a natural-language query:
+
+   ```json
+   {
+     "query": "What does the document say about the main topic?",
+     "top_k": 5
+   }
+   ```
+
+   The response contains ranked chunks, similarity scores, filenames, and page numbers. It is not an LLM-generated answer.
 
 When `do_reset` is `true`, the API replaces only the chunks belonging to the specified file inside the specified project. It does not intentionally delete chunks belonging to other files in that project. The replacement first stores the new chunks under a temporary batch marker, then removes the previous chunks for that file. If inserting the new chunks fails, the staged chunks are cleaned up and the previous chunks are retained.
 
