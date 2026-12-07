@@ -9,6 +9,10 @@ class EmbeddingError(RuntimeError):
     """Raised when embedding generation fails or returns invalid vectors."""
 
 
+class EmbeddingInputTooLong(EmbeddingError):
+    """Raised when text exceeds the configured model context window."""
+
+
 class EmbeddingProvider(Protocol):
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
         ...
@@ -94,7 +98,7 @@ class FastEmbedProvider:
             for text in texts:
                 token_count = model.token_count(text)
                 if token_count > self.max_input_tokens:
-                    raise EmbeddingError(
+                    raise EmbeddingInputTooLong(
                         f"Input has {token_count} tokens; model limit is "
                         f"{self.max_input_tokens}. Reduce chunk size before indexing."
                     )

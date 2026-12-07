@@ -16,3 +16,8 @@ class ProcessRequest(BaseModel):
             "to append an additional processing batch intentionally."
         ),
     )
+
+
+class SearchRequest(BaseModel):
+    query: str = Field(..., min_length=1, max_length=4000)
+    top_k: int = Field(default=5, ge=1, le=20)

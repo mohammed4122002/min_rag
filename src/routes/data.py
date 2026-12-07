@@ -7,19 +7,23 @@ from uuid import uuid4
 import aiofiles
 from fastapi import APIRouter, Depends, File, HTTPException, Path, Query, Request, UploadFile, status
 from fastapi.responses import JSONResponse
+from bson import ObjectId
+from starlette.concurrency import run_in_threadpool
 
 from controllers.DataController import DataController
 from controllers.ProcessController import ProcessController
 from controllers.ProjectController import ProjectController
 from services.document_extractor import DocumentExtractionError
 from services.document_indexer import DocumentIndexer
+from services.embedding_provider import EmbeddingError, EmbeddingInputTooLong
+from services.vector_store import VectorStoreError
 from helpers.config import Settings, get_settings
 from models import ResponseSignal
 from models.ChunkModel import ChunkModel
 from models.DocumentModel import DocumentModel
 from models.ProjectModel import ProjectModel
 from models.db_schemes import DataChunk, Document, DocumentStatus
-from .schemes.data import ProcessRequest
+from .schemes.data import ProcessRequest, SearchRequest
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -346,6 +350,108 @@ async def process_endpoint(
         }
     )
 
+
+
+
+
+@data_router.post("/search/{project_id}")
+async def search_project_documents(
+    request: Request,
+    search_request: SearchRequest,
+    project_id: str = Path(..., min_length=1, max_length=64, pattern="^[A-Za-z0-9]+$"),
+):
+    project = await ProjectModel(request.app.state.db_client).get_project_or_create_one(project_id)
+    document_model = DocumentModel(request.app.state.db_client)
+    active_generation_ids = await document_model.get_active_generation_ids(project.id)
+    if not active_generation_ids:
+        return {
+            "project_id": project_id,
+            "query": search_request.query,
+            "top_k": search_request.top_k,
+            "results": [],
+        }
+
+    try:
+        query_vector = await run_in_threadpool(
+            request.app.state.embedding_provider.embed_query,
+            search_request.query,
+        )
+    except EmbeddingInputTooLong as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except EmbeddingError as exc:
+        logger.exception("Query embedding failed")
+        raise HTTPException(status_code=503, detail="Query embedding is unavailable") from exc
+
+    try:
+        points = await request.app.state.vector_store.search(
+            query_vector=query_vector,
+            project_id=str(project.id),
+            generation_ids=active_generation_ids,
+            limit=search_request.top_k,
+        )
+    except VectorStoreError as exc:
+        logger.exception("Vector search failed")
+        raise HTTPException(status_code=503, detail="Vector search is unavailable") from exc
+
+    valid_points = []
+    file_ids = set()
+    chunk_ids = []
+    for point in points:
+        payload = point.payload or {}
+        if payload.get("project_id") != str(project.id):
+            continue
+        mongo_chunk_id = payload.get("mongo_chunk_id")
+        file_id = payload.get("file_id")
+        if not ObjectId.is_valid(mongo_chunk_id) or not file_id:
+            continue
+        valid_points.append(point)
+        file_ids.add(file_id)
+        chunk_ids.append(ObjectId(mongo_chunk_id))
+
+    chunks_by_id = await ChunkModel(request.app.state.db_client).get_chunks_by_ids(
+        project.id,
+        chunk_ids,
+    )
+    documents = await document_model.get_by_file_ids(project.id, list(file_ids))
+    documents_by_file_id = {document.file_id: document for document in documents}
+
+    results = []
+    for point in valid_points:
+        payload = point.payload or {}
+        file_id = payload["file_id"]
+        document = documents_by_file_id.get(file_id)
+        if (
+            document is None
+            or document.status != DocumentStatus.PROCESSED
+            or document.active_generation_id != payload.get("generation_id")
+        ):
+            continue
+
+        chunk = chunks_by_id.get(payload["mongo_chunk_id"])
+        if chunk is None or chunk.chunk_metadata.get("file_id") != file_id:
+            continue
+
+        results.append(
+            {
+                "rank": len(results) + 1,
+                "score": float(point.score),
+                "file_id": file_id,
+                "filename": document.original_filename,
+                "chunk_id": str(chunk.id),
+                "chunk_order": chunk.chunk_order,
+                "page_number": chunk.chunk_metadata.get("page_number"),
+                "text": chunk.chunk_text,
+            }
+        )
+        if len(results) >= search_request.top_k:
+            break
+
+    return {
+        "project_id": project_id,
+        "query": search_request.query,
+        "top_k": search_request.top_k,
+        "results": results,
+    }
 
 
 @data_router.delete("/{project_id}/{file_id}")

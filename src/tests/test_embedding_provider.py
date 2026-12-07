@@ -1,6 +1,10 @@
 import pytest
 
-from services.embedding_provider import EmbeddingError, FastEmbedProvider
+from services.embedding_provider import (
+    EmbeddingError,
+    EmbeddingInputTooLong,
+    FastEmbedProvider,
+)
 
 
 class FakeEmbeddingModel:
@@ -113,3 +117,17 @@ def test_provider_rejects_text_exceeding_model_token_limit():
 
     with pytest.raises(EmbeddingError, match="Reduce chunk size"):
         provider.embed_documents(["one two three"])
+
+
+
+def test_provider_raises_specific_error_for_long_query():
+    model = FakeEmbeddingModel()
+    provider = FastEmbedProvider(
+        "test-model",
+        3,
+        max_input_tokens=1,
+        model_factory=lambda **kwargs: model,
+    )
+
+    with pytest.raises(EmbeddingInputTooLong):
+        provider.embed_query("two words")

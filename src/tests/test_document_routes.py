@@ -15,8 +15,8 @@ from models.ChunkModel import ChunkModel
 from models.DocumentModel import DocumentModel
 from models.ProjectModel import ProjectModel
 from models.db_schemes import DataChunk, Document, DocumentStatus
-from routes.data import delete_project_document, process_endpoint
-from routes.schemes.data import ProcessRequest
+from routes.data import delete_project_document, process_endpoint, search_project_documents
+from routes.schemes.data import ProcessRequest, SearchRequest
 from langchain_core.documents import Document as LangChainDocument
 
 
@@ -39,6 +39,9 @@ class FakeEmbeddingProvider:
     def embed_documents(self, texts):
         return [[0.1, 0.2, 0.3] for _ in texts]
 
+    def embed_query(self, text):
+        return [0.1, 0.2, 0.3]
+
 
 class FakeVectorStore:
     def __init__(self, *, fail_upsert=False, fail_delete=False):
@@ -47,6 +50,12 @@ class FakeVectorStore:
         self.deleted_files = []
         self.fail_upsert = fail_upsert
         self.fail_delete = fail_delete
+        self.search_results = []
+        self.search_calls = []
+
+    async def search(self, **kwargs):
+        self.search_calls.append(kwargs)
+        return self.search_results
 
     async def upsert(self, points):
         if self.fail_upsert:
@@ -355,3 +364,129 @@ async def test_delete_route_retains_document_and_chunks_when_vector_delete_fails
         {"chunk_project_id": project.id, "chunk_metadata.file_id": "stored.pdf"}
     ) == 1
     assert stored_file.exists()
+
+
+
+@pytest.mark.asyncio
+async def test_search_route_returns_only_active_project_chunks(route_db):
+    project = await ProjectModel(route_db).get_project_or_create_one("projectA")
+    document_model = DocumentModel(route_db)
+    await document_model.create_document(make_document(project, "report.pdf"))
+    await document_model.mark_processed_with_vectors(
+        project.id,
+        "report.pdf",
+        chunk_count=1,
+        generation_id="active-generation",
+        embedding_model="test-model",
+        vector_count=1,
+    )
+    chunk = await ChunkModel(route_db).create_chunk(
+        DataChunk(
+            chunk_text="The answer is in this paragraph.",
+            chunk_metadata={"file_id": "report.pdf", "page_number": 4},
+            chunk_order=1,
+            chunk_project_id=project.id,
+        )
+    )
+
+    vector_store = FakeVectorStore()
+    vector_store.search_results = [
+        SimpleNamespace(
+            score=0.93,
+            payload={
+                "project_id": str(project.id),
+                "file_id": "report.pdf",
+                "mongo_chunk_id": str(chunk.id),
+                "generation_id": "active-generation",
+            },
+        )
+    ]
+    request = make_request(route_db, vector_store)
+
+    response = await search_project_documents(
+        request,
+        SearchRequest(query="Where is the answer?", top_k=3),
+        "projectA",
+    )
+
+    assert response["results"] == [
+        {
+            "rank": 1,
+            "score": 0.93,
+            "file_id": "report.pdf",
+            "filename": "original.pdf",
+            "chunk_id": str(chunk.id),
+            "chunk_order": 1,
+            "page_number": 4,
+            "text": "The answer is in this paragraph.",
+        }
+    ]
+    assert vector_store.search_calls[0]["project_id"] == str(project.id)
+    assert vector_store.search_calls[0]["generation_ids"] == ["active-generation"]
+
+
+@pytest.mark.asyncio
+async def test_search_route_ignores_stale_generation_and_cross_project_points(route_db):
+    project = await ProjectModel(route_db).get_project_or_create_one("projectA")
+    document_model = DocumentModel(route_db)
+    await document_model.create_document(make_document(project, "report.pdf"))
+    await document_model.mark_processed_with_vectors(
+        project.id,
+        "report.pdf",
+        chunk_count=1,
+        generation_id="active-generation",
+        embedding_model="test-model",
+        vector_count=1,
+    )
+    chunk = await ChunkModel(route_db).create_chunk(
+        DataChunk(
+            chunk_text="Should not be returned",
+            chunk_metadata={"file_id": "report.pdf"},
+            chunk_order=1,
+            chunk_project_id=project.id,
+        )
+    )
+    vector_store = FakeVectorStore()
+    vector_store.search_results = [
+        SimpleNamespace(
+            score=0.99,
+            payload={
+                "project_id": str(project.id),
+                "file_id": "report.pdf",
+                "mongo_chunk_id": str(chunk.id),
+                "generation_id": "old-generation",
+            },
+        ),
+        SimpleNamespace(
+            score=0.98,
+            payload={
+                "project_id": "another-project",
+                "file_id": "report.pdf",
+                "mongo_chunk_id": str(chunk.id),
+                "generation_id": "active-generation",
+            },
+        ),
+    ]
+
+    response = await search_project_documents(
+        make_request(route_db, vector_store),
+        SearchRequest(query="test query"),
+        "projectA",
+    )
+
+    assert response["results"] == []
+
+
+@pytest.mark.asyncio
+async def test_search_route_skips_qdrant_when_project_has_no_active_generation(route_db):
+    await ProjectModel(route_db).get_project_or_create_one("projectA")
+    vector_store = FakeVectorStore()
+
+    response = await search_project_documents(
+        make_request(route_db, vector_store),
+        SearchRequest(query="test query"),
+        "projectA",
+    )
+
+    assert response["results"] == []
+    assert vector_store.search_calls == []
