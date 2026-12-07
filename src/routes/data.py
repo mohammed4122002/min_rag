@@ -2,6 +2,7 @@ import hashlib
 import logging
 import os
 from pathlib import Path as FilePath
+from uuid import uuid4
 
 import aiofiles
 from fastapi import APIRouter, Depends, File, HTTPException, Path, Query, Request, UploadFile, status
@@ -11,6 +12,7 @@ from controllers.DataController import DataController
 from controllers.ProcessController import ProcessController
 from controllers.ProjectController import ProjectController
 from services.document_extractor import DocumentExtractionError
+from services.document_indexer import DocumentIndexer
 from helpers.config import Settings, get_settings
 from models import ResponseSignal
 from models.ChunkModel import ChunkModel
@@ -146,6 +148,9 @@ async def list_project_documents(
                 "created_at": document.created_at.isoformat(),
                 "updated_at": document.updated_at.isoformat(),
                 "last_error": document.last_error,
+                "active_generation_id": document.active_generation_id,
+                "embedding_model": document.embedding_model,
+                "vector_count": document.vector_count,
             }
             for document in documents
         ],
@@ -190,6 +195,7 @@ async def process_endpoint(
         if not claimed:
             raise HTTPException(status_code=409, detail="Document is already being processed or deleted")
 
+    previous_generation_id = document.active_generation_id if document else None
     process_controller = ProcessController(project_id=project_id)
     try:
         file_content = process_controller.get_file_content(process_request.file_id)
@@ -259,25 +265,74 @@ async def process_endpoint(
             )
         raise
 
+    indexed_vectors = None
+    active_generation_id = None
     if document:
-        total_chunks = await chunk_model.collection.count_documents(
-            {
-                "chunk_project_id": project.id,
-                "chunk_metadata.file_id": process_request.file_id,
-            }
-        )
-        await document_model.update_status(
+        generation_id = uuid4().hex
+        chunks_to_index = await chunk_model.get_chunks_by_file_id(
             project.id,
             process_request.file_id,
-            DocumentStatus.PROCESSED.value,
-            chunk_count=total_chunks,
         )
+        try:
+            indexer = DocumentIndexer(
+                embedding_provider=request.app.state.embedding_provider,
+                vector_store=request.app.state.vector_store,
+                model_name=request.app.state.embedding_model,
+                batch_size=request.app.state.embedding_batch_size,
+            )
+            indexed_vectors = await indexer.index_chunks(
+                project_id=str(project.id),
+                file_id=process_request.file_id,
+                generation_id=generation_id,
+                chunks=chunks_to_index,
+            )
+            updated = await document_model.mark_processed_with_vectors(
+                project.id,
+                process_request.file_id,
+                chunk_count=len(chunks_to_index),
+                generation_id=generation_id,
+                embedding_model=request.app.state.embedding_model,
+                vector_count=indexed_vectors,
+            )
+            if not updated:
+                raise RuntimeError("Document registry record disappeared after vector indexing")
+            active_generation_id = generation_id
+        except Exception as exc:
+            await document_model.update_status(
+                project.id,
+                process_request.file_id,
+                DocumentStatus.FAILED.value,
+                chunk_count=len(chunks_to_index),
+                last_error=str(exc),
+            )
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "Document chunks were stored, but vector indexing failed. "
+                    "Retry processing after resolving the indexing error."
+                ),
+            ) from exc
+
+        if previous_generation_id and previous_generation_id != generation_id:
+            try:
+                await request.app.state.vector_store.delete_generation(
+                    project_id=str(project.id),
+                    file_id=process_request.file_id,
+                    generation_id=previous_generation_id,
+                )
+            except Exception:
+                logger.exception(
+                    "Could not clean up previous vector generation %s",
+                    previous_generation_id,
+                )
 
     return JSONResponse(
         content={
             "signal": ResponseSignal.PROCESSING_SUCCESS.value,
             "inserted_chunks": inserted_count,
             "replaced_file_chunks": process_request.do_reset,
+            "indexed_vectors": indexed_vectors,
+            "active_generation_id": active_generation_id,
             "status": DocumentStatus.PROCESSED.value if document else None,
         }
     )
@@ -335,6 +390,10 @@ async def delete_project_document(
         raise HTTPException(status_code=400, detail="Invalid stored file path")
 
     try:
+        await request.app.state.vector_store.delete_file(
+            project_id=str(project.id),
+            file_id=file_id,
+        )
         deleted_chunks = await ChunkModel(request.app.state.db_client).delete_chunks_by_file_id(
             project.id, file_id
         )

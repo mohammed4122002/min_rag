@@ -1,3 +1,4 @@
+import json
 import os
 from types import SimpleNamespace
 from uuid import uuid4
@@ -8,12 +9,15 @@ from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorClient
 from fastapi import HTTPException
 
+from controllers.ProcessController import ProcessController
 from controllers.ProjectController import ProjectController
 from models.ChunkModel import ChunkModel
 from models.DocumentModel import DocumentModel
 from models.ProjectModel import ProjectModel
 from models.db_schemes import DataChunk, Document, DocumentStatus
-from routes.data import delete_project_document
+from routes.data import delete_project_document, process_endpoint
+from routes.schemes.data import ProcessRequest
+from langchain_core.documents import Document as LangChainDocument
 
 
 @pytest_asyncio.fixture
@@ -29,6 +33,44 @@ async def route_db():
     finally:
         await client.drop_database(database_name)
         client.close()
+
+
+class FakeEmbeddingProvider:
+    def embed_documents(self, texts):
+        return [[0.1, 0.2, 0.3] for _ in texts]
+
+
+class FakeVectorStore:
+    def __init__(self, *, fail_upsert=False, fail_delete=False):
+        self.points = []
+        self.deleted_generations = []
+        self.deleted_files = []
+        self.fail_upsert = fail_upsert
+        self.fail_delete = fail_delete
+
+    async def upsert(self, points):
+        if self.fail_upsert:
+            raise RuntimeError("Qdrant upsert failed")
+        self.points.extend(points)
+
+    async def delete_generation(self, **kwargs):
+        self.deleted_generations.append(kwargs)
+
+    async def delete_file(self, **kwargs):
+        self.deleted_files.append(kwargs)
+        if self.fail_delete:
+            raise RuntimeError("Qdrant delete failed")
+
+
+def make_request(database, vector_store=None):
+    state = SimpleNamespace(
+        db_client=database,
+        vector_store=vector_store or FakeVectorStore(),
+        embedding_provider=FakeEmbeddingProvider(),
+        embedding_model="test-model",
+        embedding_batch_size=16,
+    )
+    return SimpleNamespace(app=SimpleNamespace(state=state))
 
 
 def make_document(project, file_id="stored.pdf", stored_filename=None):
@@ -83,13 +125,17 @@ async def test_delete_route_removes_only_target_project_document_and_chunks(
         return str(tmp_path / project_id)
 
     monkeypatch.setattr(ProjectController, "get_project_path", project_path)
-    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(db_client=route_db)))
+    vector_store = FakeVectorStore()
+    request = make_request(route_db, vector_store)
 
     result = await delete_project_document(request, "projectA", file_id)
 
     assert result["deleted_chunks"] == 1
     assert result["deleted_file"] is True
     assert result["deleted_document_record"] is True
+    assert vector_store.deleted_files == [
+        {"project_id": str(project_a.id), "file_id": file_id}
+    ]
     assert not (project_a_dir / file_id).exists()
     assert (project_b_dir / file_id).read_bytes() == b"project B"
     assert await document_model.get_by_file_id(project_a.id, file_id) is None
@@ -116,7 +162,7 @@ async def test_delete_route_rejects_document_being_processed(route_db, tmp_path,
         "get_project_path",
         lambda self, project_id: str(tmp_path / project_id),
     )
-    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(db_client=route_db)))
+    request = make_request(route_db)
 
     with pytest.raises(HTTPException) as error:
         await delete_project_document(request, "projectA", "stored.pdf")
@@ -139,7 +185,7 @@ async def test_delete_route_retains_registry_when_stored_filename_is_unsafe(
     await document_model.create_document(
         make_document(project, stored_filename="../outside.pdf")
     )
-    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(db_client=route_db)))
+    request = make_request(route_db)
 
     with pytest.raises(HTTPException) as error:
         await delete_project_document(request, "projectA", "stored.pdf")
@@ -149,3 +195,135 @@ async def test_delete_route_retains_registry_when_stored_filename_is_unsafe(
     assert retained is not None
     assert retained.status == DocumentStatus.FAILED
     assert "Unsafe stored filename" in retained.last_error
+
+
+
+@pytest.mark.asyncio
+async def test_process_route_indexes_chunks_and_activates_generation(
+    route_db, tmp_path, monkeypatch
+):
+    project = await ProjectModel(route_db).get_project_or_create_one("projectA")
+    document_model = DocumentModel(route_db)
+    await document_model.create_document(make_document(project, "report.txt"))
+
+    monkeypatch.setattr(
+        ProjectController,
+        "get_project_path",
+        lambda self, project_id: str(tmp_path / project_id),
+    )
+    monkeypatch.setattr(
+        ProcessController,
+        "get_file_content",
+        lambda self, file_id: [LangChainDocument(page_content="raw text")],
+    )
+    monkeypatch.setattr(
+        ProcessController,
+        "process_file_content",
+        lambda self, **kwargs: [
+            LangChainDocument(
+                page_content="indexed chunk",
+                metadata={
+                    "source_name": "report.txt",
+                    "page_number": 1,
+                    "char_start": 0,
+                    "char_end": 13,
+                },
+            )
+        ],
+    )
+
+    vector_store = FakeVectorStore()
+    request = make_request(route_db, vector_store)
+    response = await process_endpoint(
+        request,
+        ProcessRequest(file_id="report.txt"),
+        "projectA",
+    )
+    payload = json.loads(response.body)
+    document = await document_model.get_by_file_id(project.id, "report.txt")
+
+    assert payload["indexed_vectors"] == 1
+    assert payload["active_generation_id"] == document.active_generation_id
+    assert document.status == DocumentStatus.PROCESSED
+    assert document.chunk_count == 1
+    assert document.vector_count == 1
+    assert document.embedding_model == "test-model"
+    assert vector_store.points[0]["payload"]["project_id"] == str(project.id)
+    assert vector_store.points[0]["payload"]["mongo_chunk_id"]
+
+
+@pytest.mark.asyncio
+async def test_process_route_marks_document_failed_when_vector_indexing_fails(
+    route_db, tmp_path, monkeypatch
+):
+    project = await ProjectModel(route_db).get_project_or_create_one("projectA")
+    document_model = DocumentModel(route_db)
+    await document_model.create_document(make_document(project, "report.txt"))
+
+    monkeypatch.setattr(
+        ProjectController,
+        "get_project_path",
+        lambda self, project_id: str(tmp_path / project_id),
+    )
+    monkeypatch.setattr(
+        ProcessController,
+        "get_file_content",
+        lambda self, file_id: [LangChainDocument(page_content="raw text")],
+    )
+    monkeypatch.setattr(
+        ProcessController,
+        "process_file_content",
+        lambda self, **kwargs: [
+            LangChainDocument(page_content="indexed chunk", metadata={"source_name": "report.txt"})
+        ],
+    )
+
+    vector_store = FakeVectorStore(fail_upsert=True)
+    request = make_request(route_db, vector_store)
+
+    with pytest.raises(HTTPException) as error:
+        await process_endpoint(
+            request,
+            ProcessRequest(file_id="report.txt"),
+            "projectA",
+        )
+
+    document = await document_model.get_by_file_id(project.id, "report.txt")
+    assert error.value.status_code == 503
+    assert document.status == DocumentStatus.FAILED
+    assert document.active_generation_id is None
+    assert vector_store.deleted_generations
+
+
+@pytest.mark.asyncio
+async def test_delete_route_retains_document_and_chunks_when_vector_delete_fails(
+    route_db, tmp_path, monkeypatch
+):
+    project = await ProjectModel(route_db).get_project_or_create_one("projectA")
+    document_model = DocumentModel(route_db)
+    chunk_model = ChunkModel(route_db)
+    await document_model.create_document(make_document(project))
+    await add_chunk(chunk_model, project.id, "stored.pdf", "keep until vector deletion succeeds")
+
+    project_dir = tmp_path / "projectA"
+    project_dir.mkdir()
+    stored_file = project_dir / "stored.pdf"
+    stored_file.write_bytes(b"document")
+    monkeypatch.setattr(
+        ProjectController,
+        "get_project_path",
+        lambda self, project_id: str(project_dir),
+    )
+    request = make_request(route_db, FakeVectorStore(fail_delete=True))
+
+    with pytest.raises(HTTPException) as error:
+        await delete_project_document(request, "projectA", "stored.pdf")
+
+    retained = await document_model.get_by_file_id(project.id, "stored.pdf")
+    assert error.value.status_code == 500
+    assert retained is not None
+    assert retained.status == DocumentStatus.FAILED
+    assert await chunk_model.collection.count_documents(
+        {"chunk_project_id": project.id, "chunk_metadata.file_id": "stored.pdf"}
+    ) == 1
+    assert stored_file.exists()
