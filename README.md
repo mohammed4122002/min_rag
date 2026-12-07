@@ -189,6 +189,17 @@ Run the tests locally from the `src` directory after configuring `MONGODB_URL` a
 
 Document extraction unit tests cover UTF-8 text, PDF page metadata, unsupported extensions, missing files, empty extraction results, and loader failures.
 
+## Retrieval evaluation
+
+A labeled evaluation runner is available at [`src/evaluation/README.md`](src/evaluation/README.md). Create a JSONL dataset with each query and its relevant MongoDB chunk IDs, then run it against the API:
+
+```powershell
+cd src
+python -m scripts.evaluate_retrieval --dataset .\evaluation\my_queries.jsonl --project-id projectA --top-k 5 --output .\evaluation\report.json
+```
+
+The report includes Recall@K, Precision@K, MRR@K, and nDCG@K. The repository does not include a representative labeled Arabic/English dataset yet, so these metrics must be measured on your own labeled documents before claiming retrieval quality.
+
 ## Embedding and vector-search status
 
 The API initializes a Qdrant collection at startup. Registered document processing uses a lazy FastEmbed provider and writes generation-scoped vector points after MongoDB chunk persistence. MongoDB remains authoritative for chunk text and provenance; Qdrant stores vectors and project/file/chunk references.
