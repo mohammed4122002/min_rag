@@ -2,7 +2,7 @@
 
 A lightweight **FastAPI document-ingestion API** for Retrieval-Augmented Generation (RAG) workflows. Upload PDF and text files, organize them by project, extract their text, split it into chunks, and store project/chunk records in MongoDB.
 
-> **Project status:** Registered document processing, generation-aware Qdrant indexing, project-scoped semantic search, and optional grounded answer generation with source citations are implemented. Hybrid search/reranking, evaluation on a labeled Arabic/English dataset, and user authentication are still under development.
+> **Project status:** Registered document processing, generation-aware Qdrant indexing, project-scoped semantic search, and optional grounded answer generation with source citations are implemented. Reranking, evaluation on a representative labeled Arabic/English dataset, and user authentication are still under development.
 
 ## Features
 
@@ -23,7 +23,7 @@ A lightweight **FastAPI document-ingestion API** for Retrieval-Augmented Generat
 - Automatic embedding and Qdrant indexing for registered documents after chunk persistence.
 - Generation-aware vector point IDs and active-generation tracking to avoid exposing partial re-indexing results.
 - Project-scoped Qdrant deletion before MongoDB chunk/file deletion.
-- Semantic chunk search with active-generation filtering and MongoDB ownership revalidation.
+- Hybrid dense semantic + BM25 lexical search using Reciprocal Rank Fusion (RRF), with active-generation filtering and MongoDB ownership revalidation.
 - Optional grounded answer generation through the OpenAI Responses API, with source-only instructions and citation validation.
 
 ## Requirements
@@ -115,7 +115,7 @@ For a secured or remote MongoDB deployment, configure authentication and network
 | `POST` | `/api/v1/data/upload/{project_id}` | Validate and upload a PDF or TXT document. |
 | `POST` | `/api/v1/data/process/{project_id}` | Extract, clean, split, persist chunks, generate embeddings, and index registered documents in Qdrant. |
 | `GET` | `/api/v1/data/list/{project_id}` | List registered documents for a project with pagination and lifecycle metadata. |
-| `POST` | `/api/v1/data/search/{project_id}` | Return ranked, project-scoped chunks for a natural-language query. |
+| `POST` | `/api/v1/data/search/{project_id}` | Return hybrid dense+BM25 ranked, project-scoped chunks for a natural-language query. |
 | `POST` | `/api/v1/data/answer/{project_id}` | Generate a grounded answer from retrieved chunks with source citations; requires `OPENAI_API_KEY`. |
 | `DELETE` | `/api/v1/data/{project_id}/{file_id}` | Delete one registered document's vectors, project-scoped chunks, stored file, and registry record. |
 
@@ -146,7 +146,7 @@ For a secured or remote MongoDB deployment, configure authentication and network
    }
    ```
 
-   The response contains ranked chunks, similarity scores, filenames, and page numbers. It is not an LLM-generated answer.
+   The response contains hybrid relevance scores, filenames, page numbers, and ranked chunks. Scores are RRF fusion scores, not cosine similarity. It is not an LLM-generated answer.
 
 When `do_reset` is `true`, the API replaces only the chunks belonging to the specified file inside the specified project. It does not intentionally delete chunks belonging to other files in that project. The replacement first stores the new chunks under a temporary batch marker, then removes the previous chunks for that file. If inserting the new chunks fails, the staged chunks are cleaned up and the previous chunks are retained.
 
@@ -202,11 +202,13 @@ The report includes Recall@K, Precision@K, MRR@K, and nDCG@K. The repository doe
 
 ## Embedding and vector-search status
 
-The API initializes a Qdrant collection at startup. Registered document processing uses a lazy FastEmbed provider and writes generation-scoped vector points after MongoDB chunk persistence. MongoDB remains authoritative for chunk text and provenance; Qdrant stores vectors and project/file/chunk references.
+The API initializes a Qdrant collection at startup. Registered document processing uses a lazy FastEmbed provider and writes generation-scoped dense vectors after MongoDB chunk persistence. Qdrant also stores a derived copy of each chunk's text in its payload and maintains a BM25 full-text index. Search runs dense semantic retrieval and BM25 lexical retrieval in parallel, then fuses their rankings with Reciprocal Rank Fusion (RRF). MongoDB remains authoritative for chunk text and provenance; every returned Qdrant hit is revalidated against MongoDB.
 
 The initial model setting is `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` (384 dimensions). It is a baseline candidate, not yet validated as the final Arabic/English retrieval model. Its 128-token input limit is enforced before embedding through FastEmbed token counting. If a chunk exceeds the configured limit, processing fails rather than silently indexing truncated text; retry with a smaller `chunk_size`. The default is 256 characters with 32 characters of overlap to reduce the chance of exceeding the model's context window. See [the Stage 2.7 architecture decision](docs/architecture/embedding-and-vector-search.md).
 
-Each processing run writes a new vector generation. The document registry's active generation is switched only after all vectors are stored; previous generations are then cleaned up best-effort. A failed run leaves the document in `failed` state and attempts to remove its incomplete vector generation. The semantic search endpoint is available and revalidates results against MongoDB. Optional answer generation uses the OpenAI Responses API with `store=false`, treats retrieved text as untrusted reference data, and validates citation labels against the retrieved sources. Hybrid retrieval, reranking, and evaluation on a labeled Arabic/English dataset are not implemented yet.
+Qdrant stores a derived `chunk_text` payload field for BM25 indexing; MongoDB remains the source of truth for returned text. If documents were indexed before BM25 was enabled, reprocess them so the new generation contains the text payload. Existing Qdrant points are not automatically deleted during this change.
+
+Each processing run writes a new vector generation. The document registry's active generation is switched only after all vectors are stored; previous generations are then cleaned up best-effort. A failed run leaves the document in `failed` state and attempts to remove its incomplete vector generation. The hybrid search endpoint combines dense semantic retrieval with BM25 full-text ranking in Qdrant using RRF, then revalidates results against MongoDB. Optional answer generation uses the OpenAI Responses API with `store=false`, treats retrieved text as untrusted reference data, and validates citation labels against the retrieved sources. Reranking and evaluation on a representative labeled Arabic/English dataset remain outstanding.
 
 ## Technology
 
