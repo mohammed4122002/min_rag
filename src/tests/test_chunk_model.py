@@ -211,10 +211,10 @@ async def test_get_chunks_by_file_id_is_project_and_file_scoped(mongo_model):
 
 
 @pytest.mark.asyncio
-async def test_get_chunks_by_ids_is_project_scoped(chunk_model):
+async def test_get_chunks_by_ids_is_project_scoped(mongo_model):
     project_a = ObjectId()
     project_b = ObjectId()
-    chunk_a = await chunk_model.create_chunk(
+    chunk_a = await mongo_model.create_chunk(
         DataChunk(
             chunk_text="project A chunk",
             chunk_metadata={"file_id": "one.pdf"},
@@ -222,7 +222,7 @@ async def test_get_chunks_by_ids_is_project_scoped(chunk_model):
             chunk_project_id=project_a,
         )
     )
-    await chunk_model.create_chunk(
+    await mongo_model.create_chunk(
         DataChunk(
             chunk_text="project B chunk",
             chunk_metadata={"file_id": "one.pdf"},
@@ -231,7 +231,7 @@ async def test_get_chunks_by_ids_is_project_scoped(chunk_model):
         )
     )
 
-    chunks = await chunk_model.get_chunks_by_ids(project_a, [chunk_a.id])
+    chunks = await mongo_model.get_chunks_by_ids(project_a, [chunk_a.id])
 
     assert list(chunks) == [str(chunk_a.id)]
     assert chunks[str(chunk_a.id)].chunk_text == "project A chunk"
