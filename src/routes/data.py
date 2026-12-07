@@ -1,7 +1,7 @@
 import hashlib
 import logging
 import os
-from pathlib import Path
+from pathlib import Path as FilePath
 
 import aiofiles
 from fastapi import APIRouter, Depends, File, HTTPException, Path, Query, Request, UploadFile, status
@@ -313,7 +313,7 @@ async def delete_project_document(
     if not claimed:
         raise HTTPException(status_code=409, detail="Document is already being processed or deleted")
 
-    project_path = Path(ProjectController().get_project_path(project_id)).resolve()
+    project_path = FilePath(ProjectController().get_project_path(project_id)).resolve()
     stored_name = document.stored_filename
     if (
         not stored_name
