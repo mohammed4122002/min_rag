@@ -10,7 +10,7 @@ class Settings(BaseSettings):
 
     APP_NAME: str
     APP_VERSION: str
-    OPENAI_API_KEY: str
+    OPENAI_API_KEY: str | None = None
 
     FILE_ALLOWED_TYPES: list[str]
     FILE_MAX_SIZE: int = Field(gt=0)
@@ -18,6 +18,13 @@ class Settings(BaseSettings):
 
     MONGODB_URL: str
     MONGODB_DATABASE: str
+
+    EMBEDDING_MODEL: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+    EMBEDDING_DIMENSIONS: int = Field(default=384, gt=0)
+    EMBEDDING_BATCH_SIZE: int = Field(default=64, gt=0)
+    QDRANT_URL: str = "http://127.0.0.1:6333"
+    QDRANT_API_KEY: str | None = None
+    QDRANT_COLLECTION_NAME: str = "document_chunks_v1"
 
 
 def get_settings() -> Settings:
