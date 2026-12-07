@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Optional
 
 from bson import ObjectId
@@ -12,6 +13,9 @@ class Project(BaseModel):
 
     id: Optional[ObjectId] = Field(default=None, alias="_id")
     project_id: str = Field(..., min_length=1, max_length=64)
+    api_key_hash: Optional[str] = None
+    api_key_prefix: Optional[str] = None
+    api_key_updated_at: Optional[datetime] = None
 
     @field_validator("project_id")
     @classmethod

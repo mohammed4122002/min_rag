@@ -10,7 +10,7 @@ from models.ProjectModel import ProjectModel
 from services.embedding_provider import FastEmbedProvider
 from services.llm_provider import OpenAIResponsesProvider
 from services.vector_store import QdrantVectorStore
-from routes import base, data
+from routes import base, data, projects
 
 
 @asynccontextmanager
@@ -19,6 +19,7 @@ async def lifespan(app: FastAPI):
     mongo_conn = AsyncIOMotorClient(settings.MONGODB_URL)
     try:
         await mongo_conn.admin.command("ping")
+        app.state.settings = settings
         app.state.mongo_conn = mongo_conn
         app.state.db_client = mongo_conn[settings.MONGODB_DATABASE]
 
@@ -71,3 +72,4 @@ app = FastAPI(
 
 app.include_router(base.base_router)
 app.include_router(data.data_router)
+app.include_router(projects.project_router)

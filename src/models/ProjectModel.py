@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 from .BaseDataModel import BaseDateModel
 from .db_schemes import Project
 from .enums.DataBaseEnum import DataBaseEnum
@@ -21,6 +23,28 @@ class ProjectModel(BaseDateModel):
         result = await self.collection.insert_one(document)
         project.id = result.inserted_id
         return project
+
+    async def get_by_project_id(self, project_id: str):
+        record = await self.collection.find_one({"project_id": project_id})
+        return Project.model_validate(record) if record else None
+
+    async def update_api_key(
+        self,
+        project_id: str,
+        api_key_hash: str,
+        api_key_prefix: str,
+    ) -> bool:
+        result = await self.collection.update_one(
+            {"project_id": project_id},
+            {
+                "$set": {
+                    "api_key_hash": api_key_hash,
+                    "api_key_prefix": api_key_prefix,
+                    "api_key_updated_at": datetime.now(timezone.utc),
+                }
+            },
+        )
+        return result.matched_count == 1
 
     async def get_project_or_create_one(self, project_id: str):
         record = await self.collection.find_one({"project_id": project_id})

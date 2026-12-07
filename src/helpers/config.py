@@ -10,6 +10,9 @@ class Settings(BaseSettings):
 
     APP_NAME: str
     APP_VERSION: str
+    AUTH_REQUIRED: bool = True
+    PROJECT_ADMIN_KEY: str | None = None
+
     OPENAI_API_KEY: str | None = None
     OPENAI_MODEL: str = "gpt-6.2-sol"
     OPENAI_MAX_OUTPUT_TOKENS: int = Field(default=800, gt=0)
