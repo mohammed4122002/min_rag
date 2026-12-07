@@ -283,5 +283,12 @@ class QdrantVectorStore:
         except Exception as exc:
             raise VectorStoreError("Could not delete vector generation") from exc
 
+    async def health_check(self) -> bool:
+        try:
+            await self.client.get_collection(self.collection_name)
+            return True
+        except Exception as exc:
+            raise VectorStoreError("Qdrant collection is not ready") from exc
+
     async def close(self) -> None:
         await self.client.close()

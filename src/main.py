@@ -1,4 +1,7 @@
+import logging
 from contextlib import asynccontextmanager
+from time import perf_counter
+from uuid import uuid4
 
 from fastapi import FastAPI
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -11,7 +14,7 @@ from services.embedding_provider import FastEmbedProvider
 from services.llm_provider import OpenAIResponsesProvider
 from services.rate_limiter import MongoRateLimiter
 from services.vector_store import QdrantVectorStore
-from routes import base, data, projects
+from routes import base, data, health, projects
 
 
 @asynccontextmanager
@@ -76,3 +79,36 @@ app = FastAPI(
 app.include_router(base.base_router)
 app.include_router(data.data_router)
 app.include_router(projects.project_router)
+app.include_router(health.health_router)
+
+
+logger = logging.getLogger("uvicorn.access")
+
+
+@app.middleware("http")
+async def request_observability(request, call_next):
+    request_id = uuid4().hex
+    request.state.request_id = request_id
+    started_at = perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception:
+        logger.exception(
+            "request_failed request_id=%s method=%s path=%s",
+            request_id,
+            request.method,
+            request.url.path,
+        )
+        raise
+
+    duration_ms = (perf_counter() - started_at) * 1000
+    response.headers["X-Request-ID"] = request_id
+    logger.info(
+        "request_completed request_id=%s method=%s path=%s status_code=%s duration_ms=%.2f",
+        request_id,
+        request.method,
+        request.url.path,
+        response.status_code,
+        duration_ms,
+    )
+    return response
