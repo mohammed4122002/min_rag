@@ -90,6 +90,8 @@ The application reads these settings from `src/.env`:
 | `OPENAI_API_KEY` | Optional; enables grounded answer generation. Local embeddings and semantic search do not use it. |
 | `OPENAI_MODEL` | OpenAI Responses model; default is `gpt-6.2-sol`. |
 | `OPENAI_MAX_OUTPUT_TOKENS` | Maximum generated answer tokens. |
+| `AUTH_REQUIRED` | Requires X-Project-Key on data endpoints; defaults to true. |
+| `PROJECT_ADMIN_KEY` | Optional admin secret used only to issue keys for legacy projects without a key. |
 | `EMBEDDING_MODEL` | FastEmbed model ID used for local document/query embeddings. |
 | `EMBEDDING_DIMENSIONS` | Expected vector dimensions; must match the selected model and Qdrant collection. |
 | `EMBEDDING_BATCH_SIZE` | Number of texts embedded per batch. |
@@ -114,9 +116,12 @@ For a secured or remote MongoDB deployment, configure authentication and network
 | `GET` | `/api/v1/` | Return the configured application name and version. |
 | `POST` | `/api/v1/data/upload/{project_id}` | Validate and upload a PDF or TXT document. |
 | `POST` | `/api/v1/data/process/{project_id}` | Extract, clean, split, persist chunks, generate embeddings, and index registered documents in Qdrant. |
-| `GET` | `/api/v1/data/list/{project_id}` | List registered documents for a project with pagination and lifecycle metadata. |
-| `POST` | `/api/v1/data/search/{project_id}` | Return hybrid dense+BM25 ranked, project-scoped chunks for a natural-language query. |
-| `POST` | `/api/v1/data/answer/{project_id}` | Generate a grounded answer from retrieved chunks with source citations; requires `OPENAI_API_KEY`. |
+| `POST` | `/api/v1/projects` | Create a project and return its project API key once. |
+| `POST` | `/api/v1/projects/{project_id}/rotate-key` | Rotate a project's API key; requires its current key. |
+| `POST` | `/api/v1/projects/{project_id}/issue-key` | Issue a key for a legacy project; requires PROJECT_ADMIN_KEY. |
+| `GET` | `/api/v1/data/list/{project_id}` | List registered documents for a project with pagination and lifecycle metadata. Requires X-Project-Key when authentication is enabled. |
+| `POST` | `/api/v1/data/search/{project_id}` | Return hybrid dense+BM25 ranked, project-scoped chunks for a natural-language query. Requires X-Project-Key when authentication is enabled. |
+| `POST` | `/api/v1/data/answer/{project_id}` | Generate a grounded answer from retrieved chunks with source citations; requires `OPENAI_API_KEY` and X-Project-Key when authentication is enabled. |
 | `DELETE` | `/api/v1/data/{project_id}/{file_id}` | Delete one registered document's vectors, project-scoped chunks, stored file, and registry record. |
 
 ### Test with Swagger UI
@@ -188,6 +193,28 @@ Run the tests locally from the `src` directory after configuring `MONGODB_URL` a
 ```
 
 Document extraction unit tests cover UTF-8 text, PDF page metadata, unsupported extensions, missing files, empty extraction results, and loader failures.
+
+## Project API keys
+
+Project-key authentication is enabled by default. Create a project before uploading documents; the API key is returned once and only its SHA-256 hash is stored in MongoDB.
+
+From PowerShell:
+
+```powershell
+$project = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/v1/projects" -ContentType "application/json" -Body '{"project_id":"demoProject"}'
+$project.api_key | Set-Clipboard
+$headers = @{ "X-Project-Key" = $project.api_key }
+```
+
+Use the header for all data routes (upload, list, process, search, answer, and delete). Example:
+
+```powershell
+Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:8000/api/v1/data/list/demoProject" -Headers $headers
+```
+
+Rotate a key with the current X-Project-Key header. The previous key becomes invalid immediately. For a legacy project that has no key, configure a strong PROJECT_ADMIN_KEY in the environment and call the issue-key endpoint with the X-Project-Admin-Key header. Never commit either secret.
+
+Set AUTH_REQUIRED=false only for isolated local development. Keep it true in any shared or deployed environment. Project keys provide project-level access control, not user accounts or membership management; rate limiting and user identity are still future security work.
 
 ## Retrieval evaluation
 
