@@ -125,8 +125,8 @@ For a secured or remote MongoDB deployment, configure authentication and network
    ```json
    {
      "file_id": "FILE_ID_FROM_UPLOAD",
-     "chunk_size": 512,
-     "overlap_size": 50,
+     "chunk_size": 256,
+     "overlap_size": 32,
      "do_reset": true
    }
    ```
@@ -152,8 +152,8 @@ $uploadResult
 
 $body = @{
     file_id = $uploadResult.file_id
-    chunk_size = 512
-    overlap_size = 50
+    chunk_size = 256
+    overlap_size = 32
     do_reset = $true
 } | ConvertTo-Json
 
@@ -176,7 +176,7 @@ Document extraction unit tests cover UTF-8 text, PDF page metadata, unsupported 
 
 The API initializes a Qdrant collection at startup. Registered document processing uses a lazy FastEmbed provider and writes generation-scoped vector points after MongoDB chunk persistence. MongoDB remains authoritative for chunk text and provenance; Qdrant stores vectors and project/file/chunk references.
 
-The initial model setting is `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` (384 dimensions). It is a baseline candidate, not yet validated as the final Arabic/English retrieval model. Its 128-token input limit is enforced before embedding through FastEmbed token counting. If a chunk exceeds the configured limit, processing fails rather than silently indexing truncated text; retry with a smaller `chunk_size`. See [the Stage 2.7 architecture decision](docs/architecture/embedding-and-vector-search.md).
+The initial model setting is `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` (384 dimensions). It is a baseline candidate, not yet validated as the final Arabic/English retrieval model. Its 128-token input limit is enforced before embedding through FastEmbed token counting. If a chunk exceeds the configured limit, processing fails rather than silently indexing truncated text; retry with a smaller `chunk_size`. The default is 256 characters with 32 characters of overlap to reduce the chance of exceeding the model's context window. See [the Stage 2.7 architecture decision](docs/architecture/embedding-and-vector-search.md).
 
 Each processing run writes a new vector generation. The document registry's active generation is switched only after all vectors are stored; previous generations are then cleaned up best-effort. A failed run leaves the document in `failed` state and attempts to remove its incomplete vector generation. Semantic search and retrieval endpoints are not implemented yet.
 

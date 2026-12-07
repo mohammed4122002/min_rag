@@ -5,8 +5,8 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 class DocumentChunker:
     """Split documents on natural text boundaries while retaining provenance."""
 
-    DEFAULT_CHUNK_SIZE = 512
-    DEFAULT_OVERLAP_SIZE = 50
+    DEFAULT_CHUNK_SIZE = 256
+    DEFAULT_OVERLAP_SIZE = 32
 
     SEPARATORS = [
         "\n\n",
