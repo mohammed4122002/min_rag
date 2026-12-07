@@ -43,6 +43,16 @@ class FakeEmbeddingProvider:
         return [0.1, 0.2, 0.3]
 
 
+class FakeLLMProvider:
+    def __init__(self, answer="The source supports this answer [S1]."):
+        self.answer = answer
+        self.calls = []
+
+    async def generate_answer(self, *, question, sources):
+        self.calls.append({"question": question, "sources": sources})
+        return self.answer
+
+
 class FakeVectorStore:
     def __init__(self, *, fail_upsert=False, fail_delete=False):
         self.points = []
@@ -78,6 +88,7 @@ def make_request(database, vector_store=None):
         embedding_provider=FakeEmbeddingProvider(),
         embedding_model="test-model",
         embedding_batch_size=16,
+        llm_provider=FakeLLMProvider(),
     )
     return SimpleNamespace(app=SimpleNamespace(state=state))
 
@@ -490,3 +501,170 @@ async def test_search_route_skips_qdrant_when_project_has_no_active_generation(r
 
     assert response["results"] == []
     assert vector_store.search_calls == []
+
+
+
+@pytest.mark.asyncio
+async def test_answer_route_generates_grounded_answer_with_source_citations(route_db):
+    project = await ProjectModel(route_db).get_project_or_create_one("projectA")
+    document_model = DocumentModel(route_db)
+    await document_model.create_document(make_document(project, "report.pdf"))
+    await document_model.mark_processed_with_vectors(
+        project.id,
+        "report.pdf",
+        chunk_count=1,
+        generation_id="active-generation",
+        embedding_model="test-model",
+        vector_count=1,
+    )
+    chunk = await ChunkModel(route_db).create_chunk(
+        DataChunk(
+            chunk_text="The project deadline is in June.",
+            chunk_metadata={"file_id": "report.pdf", "page_number": 7},
+            chunk_order=1,
+            chunk_project_id=project.id,
+        )
+    )
+    vector_store = FakeVectorStore()
+    vector_store.search_results = [
+        SimpleNamespace(
+            score=0.91,
+            payload={
+                "project_id": str(project.id),
+                "file_id": "report.pdf",
+                "mongo_chunk_id": str(chunk.id),
+                "generation_id": "active-generation",
+            },
+        )
+    ]
+    request = make_request(route_db, vector_store)
+    llm_provider = request.app.state.llm_provider
+
+    response = await answer_project_documents(
+        request,
+        SearchRequest(query="When is the project deadline?", top_k=3),
+        "projectA",
+    )
+
+    assert response["answer"] == "The source supports this answer [S1]."
+    assert response["retrieved_count"] == 1
+    assert response["citations"] == [
+        {
+            "id": "S1",
+            "file_id": "report.pdf",
+            "filename": "original.pdf",
+            "page_number": 7,
+            "chunk_id": str(chunk.id),
+            "score": 0.91,
+        }
+    ]
+    assert llm_provider.calls[0]["sources"][0]["text"] == "The project deadline is in June."
+
+
+@pytest.mark.asyncio
+async def test_answer_route_does_not_call_llm_when_no_relevant_chunks_exist(route_db):
+    await ProjectModel(route_db).get_project_or_create_one("projectA")
+    request = make_request(route_db)
+    llm_provider = request.app.state.llm_provider
+
+    response = await answer_project_documents(
+        request,
+        SearchRequest(query="Question with no indexed documents"),
+        "projectA",
+    )
+
+    assert response["answer"] is None
+    assert response["citations"] == []
+    assert llm_provider.calls == []
+
+
+@pytest.mark.asyncio
+async def test_answer_route_requires_configured_llm_when_retrieval_has_results(route_db):
+    project = await ProjectModel(route_db).get_project_or_create_one("projectA")
+    document_model = DocumentModel(route_db)
+    await document_model.create_document(make_document(project, "report.pdf"))
+    await document_model.mark_processed_with_vectors(
+        project.id,
+        "report.pdf",
+        chunk_count=1,
+        generation_id="active-generation",
+        embedding_model="test-model",
+        vector_count=1,
+    )
+    chunk = await ChunkModel(route_db).create_chunk(
+        DataChunk(
+            chunk_text="Relevant source passage.",
+            chunk_metadata={"file_id": "report.pdf"},
+            chunk_order=1,
+            chunk_project_id=project.id,
+        )
+    )
+    vector_store = FakeVectorStore()
+    vector_store.search_results = [
+        SimpleNamespace(
+            score=0.9,
+            payload={
+                "project_id": str(project.id),
+                "file_id": "report.pdf",
+                "mongo_chunk_id": str(chunk.id),
+                "generation_id": "active-generation",
+            },
+        )
+    ]
+    request = make_request(route_db, vector_store)
+    request.app.state.llm_provider = None
+
+    with pytest.raises(HTTPException) as error:
+        await answer_project_documents(
+            request,
+            SearchRequest(query="Answer this"),
+            "projectA",
+        )
+
+    assert error.value.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_answer_route_rejects_citations_not_present_in_retrieved_sources(route_db):
+    project = await ProjectModel(route_db).get_project_or_create_one("projectA")
+    document_model = DocumentModel(route_db)
+    await document_model.create_document(make_document(project, "report.pdf"))
+    await document_model.mark_processed_with_vectors(
+        project.id,
+        "report.pdf",
+        chunk_count=1,
+        generation_id="active-generation",
+        embedding_model="test-model",
+        vector_count=1,
+    )
+    chunk = await ChunkModel(route_db).create_chunk(
+        DataChunk(
+            chunk_text="Relevant source passage.",
+            chunk_metadata={"file_id": "report.pdf"},
+            chunk_order=1,
+            chunk_project_id=project.id,
+        )
+    )
+    vector_store = FakeVectorStore()
+    vector_store.search_results = [
+        SimpleNamespace(
+            score=0.9,
+            payload={
+                "project_id": str(project.id),
+                "file_id": "report.pdf",
+                "mongo_chunk_id": str(chunk.id),
+                "generation_id": "active-generation",
+            },
+        )
+    ]
+    request = make_request(route_db, vector_store)
+    request.app.state.llm_provider = FakeLLMProvider("Unsupported claim [S9].")
+
+    with pytest.raises(HTTPException) as error:
+        await answer_project_documents(
+            request,
+            SearchRequest(query="Answer this"),
+            "projectA",
+        )
+
+    assert error.value.status_code == 503

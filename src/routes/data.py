@@ -1,6 +1,7 @@
 import hashlib
 import logging
 import os
+import re
 from pathlib import Path as FilePath
 from uuid import uuid4
 
@@ -16,6 +17,7 @@ from controllers.ProjectController import ProjectController
 from services.document_extractor import DocumentExtractionError
 from services.document_indexer import DocumentIndexer
 from services.embedding_provider import EmbeddingError, EmbeddingInputTooLong
+from services.llm_provider import LLMGenerationError
 from services.vector_store import VectorStoreError
 from helpers.config import Settings, get_settings
 from models import ResponseSignal
@@ -451,6 +453,71 @@ async def search_project_documents(
         "query": search_request.query,
         "top_k": search_request.top_k,
         "results": results,
+    }
+
+
+
+
+@data_router.post("/answer/{project_id}")
+async def answer_project_documents(
+    request: Request,
+    answer_request: SearchRequest,
+    project_id: str = Path(..., min_length=1, max_length=64, pattern="^[A-Za-z0-9]+$"),
+):
+    retrieval = await search_project_documents(request, answer_request, project_id)
+    retrieved_chunks = retrieval["results"]
+    if not retrieved_chunks:
+        return {
+            "answer": None,
+            "message": "No relevant indexed passages were found for this question.",
+            "citations": [],
+            "retrieved_count": 0,
+        }
+
+    llm_provider = getattr(request.app.state, "llm_provider", None)
+    if llm_provider is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Answer generation is not configured. Set OPENAI_API_KEY to enable it.",
+        )
+
+    sources = [
+        {
+            "id": f"S{index}",
+            "filename": chunk["filename"],
+            "page_number": chunk["page_number"],
+            "text": chunk["text"],
+        }
+        for index, chunk in enumerate(retrieved_chunks, start=1)
+    ]
+    try:
+        answer = await llm_provider.generate_answer(
+            question=answer_request.query,
+            sources=sources,
+        )
+        allowed_citations = {f"[S{index}]" for index in range(1, len(sources) + 1)}
+        cited_markers = set(re.findall(r"\[S\d+\]", answer))
+        if cited_markers - allowed_citations:
+            raise LLMGenerationError("The model returned a citation that was not retrieved")
+    except LLMGenerationError as exc:
+        logger.exception("Grounded answer generation failed")
+        raise HTTPException(status_code=503, detail="Answer generation is unavailable") from exc
+
+    citations = [
+        {
+            "id": source["id"],
+            "file_id": chunk["file_id"],
+            "filename": chunk["filename"],
+            "page_number": chunk["page_number"],
+            "chunk_id": chunk["chunk_id"],
+            "score": chunk["score"],
+        }
+        for source, chunk in zip(sources, retrieved_chunks)
+    ]
+    return {
+        "answer": answer,
+        "citations": citations,
+        "retrieved_count": len(retrieved_chunks),
     }
 
 
