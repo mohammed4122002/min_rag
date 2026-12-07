@@ -272,6 +272,14 @@ async def test_process_route_marks_document_failed_when_vector_indexing_fails(
     project = await ProjectModel(route_db).get_project_or_create_one("projectA")
     document_model = DocumentModel(route_db)
     await document_model.create_document(make_document(project, "report.txt"))
+    await document_model.mark_processed_with_vectors(
+        project.id,
+        "report.txt",
+        chunk_count=1,
+        generation_id="previous-generation",
+        embedding_model="previous-model",
+        vector_count=1,
+    )
 
     monkeypatch.setattr(
         ProjectController,
