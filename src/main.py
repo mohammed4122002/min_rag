@@ -52,11 +52,15 @@ async def lifespan(app: FastAPI):
             )
         yield
     finally:
-        if getattr(app.state, "llm_provider", None) is not None:
-            await app.state.llm_provider.close()
-        if hasattr(app.state, "vector_store"):
-            await app.state.vector_store.close()
-        mongo_conn.close()
+        try:
+            if getattr(app.state, "llm_provider", None) is not None:
+                await app.state.llm_provider.close()
+        finally:
+            try:
+                if hasattr(app.state, "vector_store"):
+                    await app.state.vector_store.close()
+            finally:
+                mongo_conn.close()
 
 
 app = FastAPI(
