@@ -126,8 +126,15 @@ async def test_delete_route_rejects_document_being_processed(route_db, tmp_path,
 
 
 @pytest.mark.asyncio
-async def test_delete_route_retains_registry_when_stored_filename_is_unsafe(route_db):
+async def test_delete_route_retains_registry_when_stored_filename_is_unsafe(
+    route_db, tmp_path, monkeypatch
+):
     project = await ProjectModel(route_db).get_project_or_create_one("projectA")
+    monkeypatch.setattr(
+        ProjectController,
+        "get_project_path",
+        lambda self, project_id: str(tmp_path / project_id),
+    )
     document_model = DocumentModel(route_db)
     await document_model.create_document(
         make_document(project, stored_filename="../outside.pdf")
