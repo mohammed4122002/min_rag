@@ -8,6 +8,7 @@ from models.ChunkModel import ChunkModel
 from models.DocumentModel import DocumentModel
 from models.ProjectModel import ProjectModel
 from services.embedding_provider import FastEmbedProvider
+from services.llm_provider import OpenAIResponsesProvider
 from services.vector_store import QdrantVectorStore
 from routes import base, data
 
@@ -42,8 +43,17 @@ async def lifespan(app: FastAPI):
         )
         app.state.embedding_model = settings.EMBEDDING_MODEL
         app.state.embedding_batch_size = settings.EMBEDDING_BATCH_SIZE
+        app.state.llm_provider = None
+        if settings.OPENAI_API_KEY:
+            app.state.llm_provider = OpenAIResponsesProvider(
+                api_key=settings.OPENAI_API_KEY,
+                model=settings.OPENAI_MODEL,
+                max_output_tokens=settings.OPENAI_MAX_OUTPUT_TOKENS,
+            )
         yield
     finally:
+        if getattr(app.state, "llm_provider", None) is not None:
+            await app.state.llm_provider.close()
         if hasattr(app.state, "vector_store"):
             await app.state.vector_store.close()
         mongo_conn.close()

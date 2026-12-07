@@ -11,6 +11,8 @@ class Settings(BaseSettings):
     APP_NAME: str
     APP_VERSION: str
     OPENAI_API_KEY: str | None = None
+    OPENAI_MODEL: str = "gpt-6.2-sol"
+    OPENAI_MAX_OUTPUT_TOKENS: int = Field(default=800, gt=0)
 
     FILE_ALLOWED_TYPES: list[str]
     FILE_MAX_SIZE: int = Field(gt=0)
