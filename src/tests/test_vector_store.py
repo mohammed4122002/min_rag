@@ -5,8 +5,9 @@ from services.vector_store import QdrantVectorStore, VectorStoreError
 
 
 class FakeQdrantClient:
-    def __init__(self, exists=False):
+    def __init__(self, exists=False, vector_size=3):
         self.exists = exists
+        self.vector_size = vector_size
         self.created = []
         self.indexes = []
         self.upserted = []
@@ -21,6 +22,30 @@ class FakeQdrantClient:
     async def create_collection(self, **kwargs):
         self.created.append(kwargs)
         self.exists = True
+
+    async def get_collection(self, collection_name):
+        return type(
+            "CollectionInfo",
+            (),
+            {
+                "config": type(
+                    "Config",
+                    (),
+                    {
+                        "params": type(
+                            "Params",
+                            (),
+                            {
+                                "vectors": models.VectorParams(
+                                    size=self.vector_size,
+                                    distance=models.Distance.COSINE,
+                                )
+                            },
+                        )()
+                    },
+                )()
+            },
+        )()
 
     async def create_payload_index(self, **kwargs):
         self.indexes.append(kwargs)
@@ -181,3 +206,12 @@ async def test_close_closes_qdrant_client():
     await make_store(client).close()
 
     assert client.closed is True
+
+
+
+@pytest.mark.asyncio
+async def test_existing_collection_with_wrong_vector_size_is_rejected():
+    store = make_store(FakeQdrantClient(exists=True, vector_size=768))
+
+    with pytest.raises(VectorStoreError, match="schema does not match"):
+        await store.ensure_collection()

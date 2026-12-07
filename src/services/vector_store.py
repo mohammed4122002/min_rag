@@ -46,6 +46,21 @@ class QdrantVectorStore:
                         distance=models.Distance.COSINE,
                     ),
                 )
+            else:
+                collection = await self.client.get_collection(self.collection_name)
+                vectors_config = collection.config.params.vectors
+                if not isinstance(vectors_config, models.VectorParams):
+                    raise VectorStoreError(
+                        "Existing Qdrant collection must use one unnamed dense vector"
+                    )
+                if (
+                    vectors_config.size != self.vector_size
+                    or vectors_config.distance != models.Distance.COSINE
+                ):
+                    raise VectorStoreError(
+                        "Existing Qdrant collection vector schema does not match "
+                        "the configured dimensions and cosine distance"
+                    )
 
             for field_name in ("project_id", "file_id", "generation_id"):
                 await self.client.create_payload_index(
