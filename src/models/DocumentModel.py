@@ -111,6 +111,36 @@ class DocumentModel(BaseDateModel):
         )
         return result.matched_count == 1
 
+    async def get_active_generation_ids(self, project_id: ObjectId) -> list[str]:
+        cursor = self.collection.find(
+            {
+                "project_id": project_id,
+                "status": "processed",
+                "active_generation_id": {"$type": "string"},
+            },
+            {"active_generation_id": 1, "_id": 0},
+        )
+        return [
+            record["active_generation_id"]
+            async for record in cursor
+            if record.get("active_generation_id")
+        ]
+
+    async def get_by_file_ids(self, project_id: ObjectId, file_ids: list[str]):
+        if not file_ids:
+            return []
+        cursor = self.collection.find(
+            {
+                "project_id": project_id,
+                "file_id": {"$in": list(set(file_ids))},
+                "status": "processed",
+            }
+        )
+        return [
+            Document.model_validate(record)
+            async for record in cursor
+        ]
+
     async def list_by_project(
         self,
         project_id: ObjectId,

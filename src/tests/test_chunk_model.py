@@ -207,3 +207,31 @@ async def test_get_chunks_by_file_id_is_project_and_file_scoped(mongo_model):
     assert [chunk.chunk_order for chunk in chunks] == [1, 2]
     assert all(chunk.chunk_project_id == project_a for chunk in chunks)
     assert all(chunk.chunk_metadata["file_id"] == "target.pdf" for chunk in chunks)
+
+
+
+@pytest.mark.asyncio
+async def test_get_chunks_by_ids_is_project_scoped(chunk_model):
+    project_a = ObjectId()
+    project_b = ObjectId()
+    chunk_a = await chunk_model.create_chunk(
+        DataChunk(
+            chunk_text="project A chunk",
+            chunk_metadata={"file_id": "one.pdf"},
+            chunk_order=1,
+            chunk_project_id=project_a,
+        )
+    )
+    await chunk_model.create_chunk(
+        DataChunk(
+            chunk_text="project B chunk",
+            chunk_metadata={"file_id": "one.pdf"},
+            chunk_order=1,
+            chunk_project_id=project_b,
+        )
+    )
+
+    chunks = await chunk_model.get_chunks_by_ids(project_a, [chunk_a.id])
+
+    assert list(chunks) == [str(chunk_a.id)]
+    assert chunks[str(chunk_a.id)].chunk_text == "project A chunk"

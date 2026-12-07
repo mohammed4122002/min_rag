@@ -142,6 +142,7 @@ class QdrantVectorStore:
         limit: int = 5,
         file_id: str | None = None,
         generation_id: str | None = None,
+        generation_ids: Sequence[str] | None = None,
     ):
         if not project_id:
             raise ValueError("project_id is required for vector search")
@@ -163,6 +164,15 @@ class QdrantVectorStore:
                 models.FieldCondition(
                     key="generation_id",
                     match=models.MatchValue(value=generation_id),
+                )
+            )
+        if generation_ids is not None:
+            if not generation_ids:
+                return []
+            conditions.append(
+                models.FieldCondition(
+                    key="generation_id",
+                    match=models.MatchAny(any=list(generation_ids)),
                 )
             )
 

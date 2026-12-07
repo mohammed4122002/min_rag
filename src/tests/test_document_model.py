@@ -179,3 +179,71 @@ async def test_mark_processed_with_vectors_persists_active_generation(document_m
     assert loaded.embedding_model == "test-model"
     assert loaded.vector_count == 4
     assert loaded.last_error is None
+
+
+
+
+
+
+@pytest.mark.asyncio
+async def test_get_active_generation_ids_filters_project_and_processed_status(document_model):
+    project_a = ObjectId()
+    project_b = ObjectId()
+    await document_model.collection.insert_many([
+        {
+            "project_id": project_a,
+            "file_id": "one.pdf",
+            "status": "processed",
+            "active_generation_id": "gen-a",
+        },
+        {
+            "project_id": project_a,
+            "file_id": "two.pdf",
+            "status": "failed",
+            "active_generation_id": "gen-failed",
+        },
+        {
+            "project_id": project_b,
+            "file_id": "three.pdf",
+            "status": "processed",
+            "active_generation_id": "gen-b",
+        },
+    ])
+
+    assert await document_model.get_active_generation_ids(project_a) == ["gen-a"]
+
+
+@pytest.mark.asyncio
+async def test_get_by_file_ids_returns_only_processed_project_documents(document_model):
+    project_a = ObjectId()
+    project_b = ObjectId()
+    await document_model.collection.insert_many([
+        {
+            "project_id": project_a,
+            "file_id": "one.pdf",
+            "project_key": "projectA",
+            "original_filename": "one.pdf",
+            "stored_filename": "one.pdf",
+            "content_type": "application/pdf",
+            "file_extension": ".pdf",
+            "size_bytes": 10,
+            "sha256": "a" * 64,
+            "status": "processed",
+        },
+        {
+            "project_id": project_b,
+            "file_id": "two.pdf",
+            "project_key": "projectB",
+            "original_filename": "two.pdf",
+            "stored_filename": "two.pdf",
+            "content_type": "application/pdf",
+            "file_extension": ".pdf",
+            "size_bytes": 10,
+            "sha256": "b" * 64,
+            "status": "processed",
+        },
+    ])
+
+    documents = await document_model.get_by_file_ids(project_a, ["one.pdf", "two.pdf"])
+
+    assert [document.file_id for document in documents] == ["one.pdf"]

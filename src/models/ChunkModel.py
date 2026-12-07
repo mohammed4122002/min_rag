@@ -62,6 +62,21 @@ class ChunkModel(BaseDateModel):
 
         return inserted_count
 
+    async def get_chunks_by_ids(self, project_id: ObjectId, chunk_ids: list[ObjectId]):
+        if not chunk_ids:
+            return []
+        cursor = self.collection.find(
+            {
+                "_id": {"$in": list(set(chunk_ids))},
+                "chunk_project_id": project_id,
+            }
+        )
+        chunks = [
+            DataChunk.model_validate(record)
+            async for record in cursor
+        ]
+        return {str(chunk.id): chunk for chunk in chunks}
+
     async def get_chunks_by_file_id(self, project_id: ObjectId, file_id: str):
         cursor = (
             self.collection.find(

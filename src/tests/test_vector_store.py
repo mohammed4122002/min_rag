@@ -236,3 +236,35 @@ async def test_ensure_collection_is_idempotent_for_existing_payload_indexes():
 
     assert first_index_count == 3
     assert len(client.indexes) == first_index_count
+
+
+
+@pytest.mark.asyncio
+async def test_search_can_filter_to_active_generation_ids():
+    client = FakeQdrantClient()
+    store = make_store(client)
+
+    await store.search(
+        query_vector=[0.1, 0.2, 0.3],
+        project_id="projectA",
+        generation_ids=["generation-1", "generation-2"],
+    )
+
+    conditions = client.queries[0]["query_filter"].must
+    generation_condition = next(item for item in conditions if item.key == "generation_id")
+    assert generation_condition.match.any == ["generation-1", "generation-2"]
+
+
+@pytest.mark.asyncio
+async def test_search_returns_empty_without_querying_when_no_active_generations():
+    client = FakeQdrantClient()
+    store = make_store(client)
+
+    results = await store.search(
+        query_vector=[0.1, 0.2, 0.3],
+        project_id="projectA",
+        generation_ids=[],
+    )
+
+    assert results == []
+    assert client.queries == []
