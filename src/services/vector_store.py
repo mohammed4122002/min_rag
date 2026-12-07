@@ -148,6 +148,8 @@ class QdrantVectorStore:
             raise ValueError("project_id is required for vector search")
         if limit < 1 or limit > 100:
             raise ValueError("limit must be between 1 and 100")
+        if not generation_id and generation_ids is None:
+            raise ValueError("A generation filter is required for vector search")
 
         conditions = [
             models.FieldCondition(

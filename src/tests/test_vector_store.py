@@ -268,3 +268,15 @@ async def test_search_returns_empty_without_querying_when_no_active_generations(
 
     assert results == []
     assert client.queries == []
+
+
+
+@pytest.mark.asyncio
+async def test_search_requires_generation_filter():
+    store = make_store(FakeQdrantClient())
+
+    with pytest.raises(ValueError, match="generation filter is required"):
+        await store.search(
+            query_vector=[0.1, 0.2, 0.3],
+            project_id="projectA",
+        )
